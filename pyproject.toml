@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "duonglink"
+version = "0.4.0a1"
+description = "Ứng dụng Windows điều khiển iPhone iOS 17.4.1 qua USB không jailbreak (PySide6 + Windows Raw Input + pymobiledevice3 HID + PyAV)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.7.0",
+    "pymobiledevice3>=11.33.0",
+    "av>=12.0.0",
+    "numpy>=1.26.0",
+]
+
+[project.scripts]
+duonglink = "duonglink.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["duonglink*"]
