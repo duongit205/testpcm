@@ -15,7 +15,7 @@ jobs:
       - name: Cài đặt Theos (roothide)
         run: |
           brew install ldid dpkg
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+          git clone --recursive https://github.com/roothide/theos.git "$HOME/theos"
           curl -LO https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz || true
           mkdir -p "$HOME/theos/sdks"
           if [ -f iPhoneOS16.5.sdk.tar.xz ]; then
