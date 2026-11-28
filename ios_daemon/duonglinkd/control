@@ -1,0 +1,9 @@
+Package: com.duonglink.daemon
+Name: duonglinkd
+Version: 0.4.0
+Architecture: iphoneos-arm64e
+Description: Daemon đa chạm IOHIDEvent riêng cho DuongLink 0.4 trên iOS 16.1.1 (Dopamine roothide)
+Maintainer: DuongLink
+Author: DuongLink
+Section: System
+Tag: role::hacker
