@@ -23,9 +23,8 @@ jobs:
           fi
 
       - name: Biên dịch gói .deb chuẩn Dopamine roothide
-        env:
-          THEOS: ${{ runner.home }}/theos
         run: |
+          export THEOS="$HOME/theos"
           cd ios_daemon/duonglinkd
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
 
