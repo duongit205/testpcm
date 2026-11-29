@@ -1,0 +1,9 @@
+duonglinkd v0.7.0 — Da cham UDP (:19877) / TCP (:19876) + Chieu H.264 phan cung (:19878)
+
+CACH BIEN DICH & CAI TREN IPHONE (THEOS ROOTHIDE):
+1. Chep 3 file: main.m, Makefile, entitlements.plist vao thu muc project duonglinkd.
+2. Bien dich:
+   make clean && make package
+3. Cai ban .deb moi (hoac chep binary duonglinkd moi da ky ldid -Sentitlements.plist) va khoi dong lai duonglinkd.
+4. Khi chay dung, log se in:
+   [duonglinkd v0.7.0 VIDEO] San sang chieu H.264 phan cung tai TCP 0.0.0.0:19878
