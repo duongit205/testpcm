@@ -1,0 +1,5 @@
+duonglinkd v0.7.2 — Chup Full 828x1792 khong cat lech + Tuy chinh Do phan giai & FPS tu Windows
+
+SUA LOI TRONG v0.7.2:
+- Luon chup du toan bo man hinh goc iPhone 11 (828x1792) truoc khi scale bang GPU (VTPixelTransferSession) -> het hoan toan loi phong to/cat goc man hinh va khop 1:1 voi nut cam ung.
+- Nhan goi cau hinh DLVC tu DuongLink Windows de doi Do phan giai (Goc 828x1792 / 720p / 540p / 480p) va FPS (60 / 45 / 30 FPS) ngay trong app.
