@@ -1,0 +1,11 @@
+duonglinkd v0.7.1 — Low-Latency 60 FPS DLV1 H.264 (:19878) + UDP (:19877)
+
+CAI TIEN SO VOI v0.7.0:
+- Dong goi 1 khung/goi (DLV1 + 1 lan send()) de bo do tre giu 1 khung cua bo parser (-17 ms).
+- Bat MaxFrameDelayCount = 0 tren VideoToolbox (khong giu khung nhin truoc).
+- Nhip gui tuyet doi theo mach_absolute_time (khac phuc troi 53.5 FPS do usleep oversleep -> bam sat 60 FPS).
+- Chong ton dong TCP (SO_NWRITE > 64 KB tu bo qua khung cu) + toi uu 640x1384 @ 5 Mbps.
+
+CACH CAP NHAT:
+1. Chep main.m, Makefile, entitlements.plist vao project duonglinkd.
+2. make clean && make package -> cai .deb va khoi dong lai duonglinkd.
