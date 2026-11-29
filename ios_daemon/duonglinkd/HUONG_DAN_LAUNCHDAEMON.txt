@@ -1,0 +1,20 @@
+DUONGLINKD v0.4.11 — Chạy dạng LaunchDaemon (hết hẳn lỗi treo sau ~30 giây)
+
+NGUYÊN NHÂN GỐC TRONG VIDEO CỦA BẠN:
+- Ở 0:31 bạn thoát app NewTerm để sang Free Fire -> chơi mượt được đúng ~33 giây
+  (0:37 -> 1:04) -> tới 1:05 thì đơ cứng hoàn toàn trên iPhone trong khi PC vẫn báo
+  đang kết nối và chấm xanh/đỏ vẫn chạy.
+- Lý do: bạn đang gõ `duonglinkd` trực tiếp bên trong app NewTerm. Trên iOS 16,
+  RunningBoard sẽ tự ĐÓNG BĂNG (suspend) app NewTerm cùng toàn bộ tiến trình con
+  (duonglinkd) sau đúng ~30 giây kể từ lúc bạn rời khỏi NewTerm!
+
+CÁCH SỬA DỨT ĐIỂM (CHẠY DẠNG SYSTEM LAUNCHDAEMON):
+1. Đưa toàn bộ thư mục này (gồm `main.m`, `Makefile`, `control`, `entitlements.plist`
+   và thư mục `layout/Library/LaunchDaemons/com.duonglink.daemon.plist`) lên repo
+   GitHub `duongit205/testpcm` rồi để GitHub Actions build ra tệp `.deb` mới.
+2. Cài tệp `.deb` mới qua Sileo rồi **Userspace Reboot** (hoặc khởi động lại trong
+   app Dopamine -> Jailbreak lại) để `launchd` tự nạp `com.duonglink.daemon.plist`.
+3. Từ giờ về sau bạn KHÔNG cần mở NewTerm gõ `duonglinkd` nữa — `duonglinkd` tự
+   chạy ngầm dưới quyền `launchd` với `ProcessType=Interactive`, KHÔNG BAO GIỜ bị
+   iOS đóng băng sau 30 giây!
+   (Nếu muốn xem log thực tế, chỉ cần mở NewTerm gõ: `tail -f /tmp/duonglinkd.log`.)
