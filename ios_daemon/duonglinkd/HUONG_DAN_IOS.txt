@@ -1,9 +1,0 @@
-duonglinkd v0.7.3 (Fix loi EOF sau DLV1 + Full-frame 828x1792 & 1080p @ 60 FPS)
-===============================================================================
-1. Giai nen thu muc nay tren iPhone (hoac copy vao thu muc build Theos cu).
-2. Mo Terminal trong thu muc duonglinkd_0.7.3_fix_fullframe_1080p va chay:
-      make clean && make
-3. Tat ban duonglinkd cu (neu dang chay) roi chay ban moi:
-      sudo ./.theos/obj/debug/duonglinkd
-   (hoac duong dan binary vua build ra).
-4. Tren Windows mo DuongLink 0.4.44 va bam Chieu + Cam ung / Chi chieu.
