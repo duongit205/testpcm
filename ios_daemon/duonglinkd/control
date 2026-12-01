@@ -1,9 +1,0 @@
-Package: com.duonglink.daemon
-Name: duonglinkd
-Version: 0.4.11
-Architecture: iphoneos-arm64e
-Description: Daemon đa chạm IOHIDEvent chạy nền launchd (không bị iOS đóng băng sau 30s) cho DuongLink
-Maintainer: DuongLink
-Author: DuongLink
-Section: System
-Tag: role::hacker
