@@ -1,0 +1,9 @@
+duonglinkd v0.8.0 (On-Device VSync-Locked Aim Engine + H.264 60 FPS)
+==================================================================
+1. Giai nen thu muc duonglinkd_0.8.0_vsync_ondevice_aim tren iPhone.
+2. Mo Terminal trong thu muc nay va bien dich:
+      make clean && make
+3. Tat ban duonglinkd cu (killall duonglinkd) roi chay ban moi:
+      sudo ./.theos/obj/debug/duonglinkd
+4. Tren Windows: cap nhat DuongLink 0.5.0, tick "Re tam truc tiep tren iPhone (VSync 120 Hz)"
+   va ket noi qua UDP (:19877) bang cap USB-Ethernet (172.20.10.1) hoac router 5GHz (192.168.1.4).
