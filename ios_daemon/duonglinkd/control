@@ -1,0 +1,9 @@
+Package: com.duonglink.daemon
+Name: duonglinkd
+Version: 0.8.0
+Architecture: iphoneos-arm64e
+Description: DuongLink v0.8.0 On-Device VSync Aim (0x06) + UDP/TCP HID + H.264 60FPS daemon
+Maintainer: DuongLink
+Author: DuongLink
+Section: System
+Tag: role::hacker
