@@ -1,0 +1,9 @@
+Package: com.duonglink.daemon
+Name: duonglinkd
+Version: 0.9.0
+Architecture: iphoneos-arm64e
+Description: DuongLink v0.9.0 Pure USB-Cable On-Device VSync Aim (0x06) + Multi-Touch IOHIDEvent (0x04) daemon
+Maintainer: DuongLink
+Author: DuongLink
+Section: System
+Tag: role::hacker
