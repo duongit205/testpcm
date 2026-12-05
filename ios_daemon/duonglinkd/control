@@ -1,9 +1,0 @@
-Package: com.duonglink.daemon
-Name: DuongLink (Daemon + App)
-Version: 1.0.0
-Architecture: iphoneos-arm64e
-Description: DuongLink v1.0.0 Pure-Input Dual-Mode: PC-USB Mach RT VSync Aim (:19876) + On-Device OTG/Bluetooth Physical HID + Native iOS Config App (0% video bloat)
-Maintainer: DuongLink
-Author: DuongLink
-Section: System
-Tag: role::hacker
