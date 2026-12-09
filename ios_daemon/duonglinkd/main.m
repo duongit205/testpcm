@@ -1,5 +1,5 @@
 /*
- * duonglinkd v1.1.2 — Pure USB-Cable On-Device VSync Aim (0x06) + Multi-Touch IOHIDEvent (0x04)
+ * duonglinkd v1.1.3 — Pure USB-Cable On-Device VSync Aim (0x06) + Multi-Touch IOHIDEvent (0x04)
  * Dành riêng cho iPhone 11 iOS 16.1.1 (Dopamine roothide) kết nối thuần cáp sạc USB (usbmux :19876).
  *
  * Bản chốt hạ tối giản:
@@ -186,7 +186,7 @@ static void on_signal(int sig) {
 static int load_iokit_symbols(void) {
     void *h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
     if (!h) {
-        fprintf(stderr, "[duonglinkd v1.1.2] Không nạp được IOKit.framework\n");
+        fprintf(stderr, "[duonglinkd v1.1.3] Không nạp được IOKit.framework\n");
         return -1;
     }
     p_ClientCreate = (fn_IOHIDEventSystemClientCreate)dlsym(h, "IOHIDEventSystemClientCreate");
@@ -199,12 +199,12 @@ static int load_iokit_symbols(void) {
     p_DispatchEvent = (fn_IOHIDEventSystemClientDispatchEvent)dlsym(h, "IOHIDEventSystemClientDispatchEvent");
 
     if (!p_ClientCreate || !p_CreateDigitizer || !p_CreateFinger || !p_AppendEvent || !p_DispatchEvent) {
-        fprintf(stderr, "[duonglinkd v1.1.2] Thiếu symbol IOHIDEvent trong IOKit\n");
+        fprintf(stderr, "[duonglinkd v1.1.3] Thiếu symbol IOHIDEvent trong IOKit\n");
         return -1;
     }
     g_hid_client = p_ClientCreate(kCFAllocatorDefault);
     if (!g_hid_client) {
-        fprintf(stderr, "[duonglinkd v1.1.2] IOHIDEventSystemClientCreate trả về NULL (kiểm tra entitlements)\n");
+        fprintf(stderr, "[duonglinkd v1.1.3] IOHIDEventSystemClientCreate trả về NULL (kiểm tra entitlements)\n");
         return -1;
     }
     return 0;
@@ -697,7 +697,7 @@ static void enable_mach_realtime_aim(void) {
     mach_port_deallocate(mach_task_self(), self_port);
     if (kr == KERN_SUCCESS) {
         g_mach_rt_ok = 1;
-        printf("[duonglinkd v1.1.2] Đã kích hoạt Mach Real-Time (THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
+        printf("[duonglinkd v1.1.3] Đã kích hoạt Mach Real-Time (THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
         fflush(stdout);
     }
 }
@@ -708,8 +708,9 @@ static void *aim_vsync_thread(void *arg) {
     enable_mach_realtime_aim();
 
     uint64_t next_tick = mach_absolute_time();
-    uint64_t up_down_gap_ticks = ns_to_ticks(600000.0);    // 0.6 ms UP -> DOWN
-    uint64_t down_move_gap_ticks = ns_to_ticks(800000.0);  // 0.8 ms DOWN -> MOVE
+    uint64_t move_up_gap_ticks = ns_to_ticks(400000.0);   // 0.4 ms MOVE -> UP
+    uint64_t up_down_gap_ticks = ns_to_ticks(800000.0);   // 0.8 ms UP -> DOWN
+    uint64_t down_move_gap_ticks = ns_to_ticks(800000.0); // 0.8 ms DOWN -> MOVE (khởi tạo)
     while (g_running) {
         double interval_ns = g_aim.vsync_120hz ? 8333333.0 : 16666667.0;
         uint64_t interval_ticks = ns_to_ticks(interval_ns);
@@ -717,6 +718,7 @@ static void *aim_vsync_thread(void *arg) {
         uint64_t vs = g_last_vsync_ticks;
         uint64_t tgt = g_next_refresh_ticks;
         uint64_t now = mach_absolute_time();
+        uint64_t min_ahead = now + ns_to_ticks(2000000.0);
         if (vs != 0 && tgt != 0 && now >= vs && ticks_to_ms(now - vs) < 40.0) {
             double p_ms = g_aim.vsync_phase_ms;
             if (p_ms < -8.0) p_ms = -8.0;
@@ -727,13 +729,13 @@ static void *aim_vsync_thread(void *arg) {
             while (anchor > now + interval_ticks) {
                 anchor -= interval_ticks;
             }
-            while (anchor <= now) {
+            while (anchor <= min_ahead) {
                 anchor += interval_ticks;
             }
             next_tick = anchor;
         } else {
             next_tick += interval_ticks;
-            if (next_tick <= now || ticks_to_ms(next_tick - now) > 25.0) {
+            if (next_tick <= min_ahead || ticks_to_ms(next_tick - now) > 25.0) {
                 next_tick = now + interval_ticks;
             }
         }
@@ -770,10 +772,12 @@ static void *aim_vsync_thread(void *arg) {
         }
 
         g_aim.last_move_ticks = tick_now;
+        int32_t step_raw_dx = raw_dx;
+        int32_t step_raw_dy = raw_dy;
         double dx = (double)raw_dx * g_aim.sens_x;
         double dy = (double)raw_dy * g_aim.sens_y * (g_aim.invert_y ? -1.0 : 1.0);
 
-        // Bảo toàn góc vẩy & không vứt bỏ delta khi nhạy X/Y cao: chia theo tỉ lệ vector và trả phần dư cho nhịp 8.33 ms sau
+        // Bảo toàn góc vẩy & không vứt bỏ delta khi nhạy X/Y cao: chia theo tỉ lệ vector và trả phần dư cho nhịp VSync sau
         double max_step = 0.24;
         double max_abs = fmax(fabs(dx), fabs(dy));
         if (max_abs > max_step) {
@@ -789,6 +793,8 @@ static void *aim_vsync_thread(void *arg) {
             if (next_pdy > cap) next_pdy = cap; else if (next_pdy < -cap) next_pdy = -cap;
             g_aim.pending_dx = next_pdx;
             g_aim.pending_dy = next_pdy;
+            step_raw_dx = used_dx;
+            step_raw_dy = used_dy;
             dx *= scale;
             dy *= scale;
         }
@@ -823,7 +829,7 @@ static void *aim_vsync_thread(void *arg) {
         int hit_y = (target_y < g_aim.move_min_y || target_y > g_aim.move_max_y);
 
         if (hit_x || hit_y) {
-            // Đi nốt phần đường tuyến tính tới sát mép trước khi nhấc ngón để không hụt hành trình
+            // 1. Đi nốt đoạn tuyến tính tới sát mép trước khi nhấc ngón để không hụt hành trình
             double t_edge = 1.0;
             if (dx > 1e-9 && target_x > g_aim.move_max_x) {
                 t_edge = fmin(t_edge, fmax(0.0, (g_aim.move_max_x - g_aim.aim_x) / dx));
@@ -835,7 +841,7 @@ static void *aim_vsync_thread(void *arg) {
             } else if (dy < -1e-9 && target_y < g_aim.move_min_y) {
                 t_edge = fmin(t_edge, fmax(0.0, (g_aim.move_min_y - g_aim.aim_y) / dy));
             }
-            if (t_edge > 0.08) {
+            if (t_edge > 0.05) {
                 g_aim.aim_x += dx * t_edge;
                 g_aim.aim_y += dy * t_edge;
                 uint8_t ecid = kAimCidPool[g_aim.cid_idx & 3];
@@ -846,9 +852,29 @@ static void *aim_vsync_thread(void *arg) {
                 g_contacts[ecid].x = enx;
                 g_contacts[ecid].y = eny;
                 dispatch_unified_snapshot_locked(0, 0, 0.0, 0.0);
-                dx *= (1.0 - t_edge);
-                dy *= (1.0 - t_edge);
+                pthread_mutex_unlock(&g_touch_lock);
+
+                mach_wait_until(mach_absolute_time() + move_up_gap_ticks);
+
+                pthread_mutex_lock(&g_touch_lock);
+                if (!g_aim.enabled) {
+                    pthread_mutex_unlock(&g_touch_lock);
+                    continue;
+                }
+            } else {
+                t_edge = 0.0;
             }
+
+            // 2. Hoàn trả chính xác phần raw counts chưa dùng sang nhịp VSync sau (0% mất hành trình)
+            int32_t rem_raw_dx = (int32_t)llround((double)step_raw_dx * (1.0 - t_edge));
+            int32_t rem_raw_dy = (int32_t)llround((double)step_raw_dy * (1.0 - t_edge));
+            int32_t cap = 600;
+            int32_t next_pdx = g_aim.pending_dx + rem_raw_dx;
+            int32_t next_pdy = g_aim.pending_dy + rem_raw_dy;
+            if (next_pdx > cap) next_pdx = cap; else if (next_pdx < -cap) next_pdx = -cap;
+            if (next_pdy > cap) next_pdy = cap; else if (next_pdy < -cap) next_pdy = -cap;
+            g_aim.pending_dx = next_pdx;
+            g_aim.pending_dy = next_pdy;
 
             double saved_x = g_aim.aim_x;
             double saved_y = g_aim.aim_y;
@@ -897,16 +923,8 @@ static void *aim_vsync_thread(void *arg) {
             g_aim.post_recenter_nudge_ticks = 1;
             dispatch_unified_snapshot_locked(cid, 0, 0.0, 0.0);
             pthread_mutex_unlock(&g_touch_lock);
-
-            mach_wait_until(mach_absolute_time() + down_move_gap_ticks);
-
-            pthread_mutex_lock(&g_touch_lock);
-            if (!g_aim.enabled || !g_aim.active) {
-                pthread_mutex_unlock(&g_touch_lock);
-                continue;
-            }
-            target_x = g_aim.aim_x + dx;
-            target_y = g_aim.aim_y + dy;
+            // Tách khung (Frame-Separated Handoff): để MOVE của ngón mới chạy sạch ở nhịp VSync tiếp theo
+            continue;
         }
 
         double nudge_x = 0.0, nudge_y = 0.0;
@@ -1025,7 +1043,7 @@ int main(int argc, char **argv) {
 
     int srv_tcp = socket(AF_INET, SOCK_STREAM, 0);
     if (srv_tcp < 0) {
-        perror("[duonglinkd v1.1.2] socket TCP");
+        perror("[duonglinkd v1.1.3] socket TCP");
         return 1;
     }
     int yes = 1;
@@ -1038,12 +1056,12 @@ int main(int argc, char **argv) {
     addr.sin_port = htons(DUONGLINK_TCP_PORT);
 
     if (bind(srv_tcp, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        perror("[duonglinkd v1.1.2] bind TCP :19876");
+        perror("[duonglinkd v1.1.3] bind TCP :19876");
         close(srv_tcp);
         return 1;
     }
     if (listen(srv_tcp, 2) != 0) {
-        perror("[duonglinkd v1.1.2] listen TCP");
+        perror("[duonglinkd v1.1.3] listen TCP");
         close(srv_tcp);
         return 1;
     }
@@ -1054,7 +1072,7 @@ int main(int argc, char **argv) {
     pthread_create(&aim_tid, NULL, aim_vsync_thread, NULL);
     pthread_detach(aim_tid);
 
-    printf("[duonglinkd v1.1.2] Sẵn sàng thuần cáp USB (127.0.0.1:%d, VSync +4.0ms, 5-ngón).\n", DUONGLINK_TCP_PORT);
+    printf("[duonglinkd v1.1.3] Sẵn sàng thuần cáp USB (127.0.0.1:%d, VSync +4.0ms, 5-ngón).\n", DUONGLINK_TCP_PORT);
     fflush(stdout);
 
     int cli_tcp = -1;
@@ -1106,7 +1124,7 @@ int main(int argc, char **argv) {
                 setsockopt(cli_tcp, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
                 setsockopt(cli_tcp, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz));
                 setsockopt(cli_tcp, SOL_SOCKET, SO_SNDBUF, &buf_sz, sizeof(buf_sz));
-                printf("[duonglinkd v1.1.2] Đã kết nối Windows qua cáp USB.\n");
+                printf("[duonglinkd v1.1.3] Đã kết nối Windows qua cáp USB.\n");
                 fflush(stdout);
             }
         }
@@ -1116,7 +1134,7 @@ int main(int argc, char **argv) {
             uint16_t cur_len = 0;
             if (recv_tcp_frame(cli_tcp, cur_buf, &cur_len) != 0) {
                 close_client_and_release(&cli_tcp, &tcp_has_next);
-                printf("[duonglinkd v1.1.2] Ngắt cáp USB — đã nhả toàn bộ điểm chạm.\n");
+                printf("[duonglinkd v1.1.3] Ngắt cáp USB — đã nhả toàn bộ điểm chạm.\n");
                 fflush(stdout);
                 continue;
             }
