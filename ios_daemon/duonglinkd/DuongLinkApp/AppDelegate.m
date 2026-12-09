@@ -23,7 +23,7 @@ extern char **environ;
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor colorWithRed:0.06 green:0.08 blue:0.12 alpha:1.0];
-    self.title = @"DuongLink 1.0 (iOS 16 JB)";
+    self.title = @"DuongLink 1.0.2 (iOS 16 JB)";
 
     UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
     scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

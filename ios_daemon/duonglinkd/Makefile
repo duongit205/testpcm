@@ -7,7 +7,8 @@ include $(THEOS)/makefiles/common.mk
 TOOL_NAME = duonglinkd
 
 duonglinkd_FILES = main.m
-duonglinkd_CFLAGS = -fobjc-arc -O3 -Wall
+duonglinkd_CFLAGS = -fobjc-arc -O3 -fvisibility=hidden -Wall
+duonglinkd_LDFLAGS = -Wl,-dead_strip
 duonglinkd_FRAMEWORKS = Foundation CoreFoundation
 duonglinkd_CODESIGN_FLAGS = -Sentitlements.plist
 

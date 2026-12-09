@@ -15,7 +15,7 @@ jobs:
       - name: Cài đặt Theos (roothide)
         run: |
           brew install ldid dpkg
-          git clone --recursive https://github.com/roothide/theos.git "$HOME/theos"
+          git clone --recursive --depth 1 https://github.com/roothide/theos.git "$HOME/theos"
           curl -LO https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz || true
           mkdir -p "$HOME/theos/sdks"
           if [ -f iPhoneOS16.5.sdk.tar.xz ]; then
@@ -27,6 +27,7 @@ jobs:
           export THEOS="$HOME/theos"
           cd ios_daemon/duonglinkd
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
+          dpkg-deb --info packages/*.deb && dpkg-deb --contents packages/*.deb
 
       - name: Tải gói .deb lên Artifacts
         uses: actions/upload-artifact@v4
