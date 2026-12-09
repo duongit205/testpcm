@@ -1,5 +1,5 @@
 /*
- * duonglinkd v1.0.1 — Pure USB-Cable On-Device VSync Aim (0x06) + Multi-Touch IOHIDEvent (0x04)
+ * duonglinkd v1.1.0 — Pure USB-Cable On-Device VSync Aim (0x06) + Multi-Touch IOHIDEvent (0x04)
  * Dành riêng cho iPhone 11 iOS 16.1.1 (Dopamine roothide) kết nối thuần cáp sạc USB (usbmux :19876).
  *
  * Bản chốt hạ tối giản:
@@ -186,7 +186,7 @@ static void on_signal(int sig) {
 static int load_iokit_symbols(void) {
     void *h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
     if (!h) {
-        fprintf(stderr, "[duonglinkd v1.0.2] Không nạp được IOKit.framework\n");
+        fprintf(stderr, "[duonglinkd v1.1.0] Không nạp được IOKit.framework\n");
         return -1;
     }
     p_ClientCreate = (fn_IOHIDEventSystemClientCreate)dlsym(h, "IOHIDEventSystemClientCreate");
@@ -199,12 +199,12 @@ static int load_iokit_symbols(void) {
     p_DispatchEvent = (fn_IOHIDEventSystemClientDispatchEvent)dlsym(h, "IOHIDEventSystemClientDispatchEvent");
 
     if (!p_ClientCreate || !p_CreateDigitizer || !p_CreateFinger || !p_AppendEvent || !p_DispatchEvent) {
-        fprintf(stderr, "[duonglinkd v1.0.2] Thiếu symbol IOHIDEvent trong IOKit\n");
+        fprintf(stderr, "[duonglinkd v1.1.0] Thiếu symbol IOHIDEvent trong IOKit\n");
         return -1;
     }
     g_hid_client = p_ClientCreate(kCFAllocatorDefault);
     if (!g_hid_client) {
-        fprintf(stderr, "[duonglinkd v1.0.2] IOHIDEventSystemClientCreate trả về NULL (kiểm tra entitlements)\n");
+        fprintf(stderr, "[duonglinkd v1.1.0] IOHIDEventSystemClientCreate trả về NULL (kiểm tra entitlements)\n");
         return -1;
     }
     return 0;
@@ -717,7 +717,7 @@ static void enable_mach_realtime_aim(void) {
     mach_port_deallocate(mach_task_self(), self_port);
     if (kr == KERN_SUCCESS) {
         g_mach_rt_ok = 1;
-        printf("[duonglinkd v1.0.2] Đã kích hoạt Mach Real-Time (THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
+        printf("[duonglinkd v1.1.0] Đã kích hoạt Mach Real-Time (THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
         fflush(stdout);
     }
 }
@@ -1011,386 +1011,6 @@ static void close_client_and_release(int *cli_tcp, int *tcp_has_next) {
 }
 
 
-// ============================================================================
-// DuongLink v1.0.0 — CHẾ ĐỘ ON-DEVICE (OTG / BLUETOOTH HID) + ĐỒNG BỘ 0x07
-// Chạy chung lõi Mach Real-Time VSync Aim + IOHIDEvent 5 ngón, 0% PC, ~1-2 ms!
-// Tự nhường quyền khi PC Windows kết nối vào :19876 và tự chạy lại khi rút PC.
-// ============================================================================
-
-#define ONDEVICE_CFG_PATH "/var/mobile/Library/Preferences/com.duonglink.ondevice.json"
-#define MAX_OD_BUTTONS 32
-
-typedef void (*IOHIDEventSystemClientEventCallback)(
-    void *target, void *refcon, void *sender, IOHIDEventRef event);
-typedef void (*fn_IOHIDEventSystemClientSetMatchingMultiple)(
-    IOHIDEventSystemClientRef client, CFArrayRef multiple);
-typedef void (*fn_IOHIDEventSystemClientRegisterEventCallback)(
-    IOHIDEventSystemClientRef client, IOHIDEventSystemClientEventCallback cb, void *target, void *refcon);
-typedef void (*fn_IOHIDEventSystemClientScheduleWithRunLoop)(
-    IOHIDEventSystemClientRef client, CFRunLoopRef runloop, CFStringRef mode);
-typedef uint32_t (*fn_IOHIDEventGetType)(IOHIDEventRef event);
-typedef CFIndex (*fn_IOHIDEventGetIntegerValue)(IOHIDEventRef event, uint32_t field);
-typedef double (*fn_IOHIDEventGetFloatValue)(IOHIDEventRef event, uint32_t field);
-
-static fn_IOHIDEventSystemClientCreate p_OdCreateClient = NULL;
-static fn_IOHIDEventSystemClientSetMatchingMultiple p_SetMatchingMultiple = NULL;
-static fn_IOHIDEventSystemClientRegisterEventCallback p_RegisterEventCallback = NULL;
-static fn_IOHIDEventSystemClientScheduleWithRunLoop p_ScheduleWithRunLoop = NULL;
-static fn_IOHIDEventGetType p_EventGetType = NULL;
-static fn_IOHIDEventGetIntegerValue p_EventGetInt = NULL;
-static fn_IOHIDEventGetFloatValue p_EventGetFloat = NULL;
-
-typedef struct {
-    uint16_t hid_usage; // USB HID Keyboard Usage ID (0x04='A'..), hoặc 0xFF01=LMB, 0xFF02=RMB
-    double x;
-    double y;
-    uint8_t active_cid;
-    int pressed;
-} OdButton;
-
-typedef struct {
-    int enabled;
-    int locked;
-    uint8_t orientation;
-    uint16_t toggle_usage;
-    double sens_x;
-    double sens_y;
-    double phase_ms;
-    double aim_cx, aim_cy, aim_rx, aim_ry;
-    double wasd_cx, wasd_cy, wasd_r;
-    int w_down, a_down, s_down, d_down;
-    uint8_t wasd_cid;
-    int btn_count;
-    OdButton btns[MAX_OD_BUTTONS];
-} OnDeviceState;
-
-static OnDeviceState g_od;
-static volatile sig_atomic_t g_pc_client_connected = 0;
-static volatile sig_atomic_t g_reload_od_cfg = 0;
-
-static void on_sighup(int sig) {
-    (void)sig;
-    g_reload_od_cfg = 1;
-}
-
-static uint16_t key_name_to_hid_usage(NSString *name) {
-    NSString *u = [[name uppercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (u.length == 1) {
-        unichar ch = [u characterAtIndex:0];
-        if (ch >= 'A' && ch <= 'Z') return (uint16_t)(0x04 + (ch - 'A'));
-        if (ch >= '1' && ch <= '9') return (uint16_t)(0x1E + (ch - '1'));
-        if (ch == '0') return 0x27;
-    }
-    if ([u isEqualToString:@"LMB"]) return 0xFF01;
-    if ([u isEqualToString:@"RMB"]) return 0xFF02;
-    if ([u isEqualToString:@"SPC"] || [u isEqualToString:@"SPACE"]) return 0x2C;
-    if ([u isEqualToString:@"TAB"]) return 0x2B;
-    if ([u isEqualToString:@"ESC"] || [u isEqualToString:@"ESCAPE"]) return 0x29;
-    if ([u isEqualToString:@"SHF"] || [u isEqualToString:@"SHIFT"] || [u isEqualToString:@"LSHIFT"]) return 0xE1;
-    if ([u isEqualToString:@"CTRL"] || [u isEqualToString:@"LCTRL"]) return 0xE0;
-    if ([u isEqualToString:@"ALT"] || [u isEqualToString:@"LALT"] || [u isEqualToString:@"OPTION"]) return 0xE2;
-    if ([u isEqualToString:@"CAPS"] || [u isEqualToString:@"CAPSLOCK"]) return 0x39;
-    return 0;
-}
-
-static uint8_t alloc_od_cid_locked(void) {
-    // Dành cid 1..15, tránh trùng kAimCidPool (12..15)
-    for (uint8_t c = 1; c <= 11; c++) {
-        if (!g_contacts[c].active) return c;
-    }
-    return 0;
-}
-
-static void od_release_all_locked(void) {
-    if (g_od.wasd_cid && g_contacts[g_od.wasd_cid].active) {
-        double ux = g_contacts[g_od.wasd_cid].x;
-        double uy = g_contacts[g_od.wasd_cid].y;
-        g_contacts[g_od.wasd_cid].active = 0;
-        dispatch_unified_snapshot_locked(0, g_od.wasd_cid, ux, uy);
-    }
-    g_od.wasd_cid = 0;
-    g_od.w_down = g_od.a_down = g_od.s_down = g_od.d_down = 0;
-    for (int i = 0; i < g_od.btn_count; i++) {
-        uint8_t cid = g_od.btns[i].active_cid;
-        if (cid && g_contacts[cid].active) {
-            double ux = g_contacts[cid].x;
-            double uy = g_contacts[cid].y;
-            g_contacts[cid].active = 0;
-            dispatch_unified_snapshot_locked(0, cid, ux, uy);
-        }
-        g_od.btns[i].active_cid = 0;
-        g_od.btns[i].pressed = 0;
-    }
-    lift_ondevice_aim_locked();
-    g_od.locked = 0;
-    g_aim.enabled = 0;
-}
-
-static void od_sync_aim_config_locked(int enable_aim) {
-    g_aim.orientation = g_od.orientation;
-    g_aim.sens_x = g_od.sens_x;
-    g_aim.sens_y = g_od.sens_y;
-    g_aim.anchor_x = g_od.aim_cx;
-    g_aim.anchor_y = g_od.aim_cy;
-    g_aim.box_min_x = fmax(0.05, g_od.aim_cx - g_od.aim_rx);
-    g_aim.box_max_x = fmin(0.95, g_od.aim_cx + g_od.aim_rx);
-    g_aim.box_min_y = fmax(0.05, g_od.aim_cy - g_od.aim_ry);
-    g_aim.box_max_y = fmin(0.95, g_od.aim_cy + g_od.aim_ry);
-    g_aim.move_min_x = fmax(0.02, g_aim.box_min_x - 0.03);
-    g_aim.move_max_x = fmin(0.98, g_aim.box_max_x + 0.03);
-    g_aim.move_min_y = fmax(0.02, g_aim.box_min_y - 0.03);
-    g_aim.move_max_y = fmin(0.98, g_aim.box_max_y + 0.03);
-    g_aim.vsync_phase_ms = g_od.phase_ms;
-    if (enable_aim) {
-        g_aim.aim_x = g_od.aim_cx;
-        g_aim.aim_y = g_od.aim_cy;
-        g_aim.pending_dx = 0;
-        g_aim.pending_dy = 0;
-        g_aim.enabled = 1;
-    } else {
-        lift_ondevice_aim_locked();
-        g_aim.enabled = 0;
-    }
-}
-
-static void load_ondevice_profile(void) {
-    @autoreleasepool {
-        NSData *data = [NSData dataWithContentsOfFile:@ONDEVICE_CFG_PATH];
-        pthread_mutex_lock(&g_touch_lock);
-        if (!data) {
-            g_od.enabled = 0;
-            g_od.orientation = 1; // landscape_left
-            g_od.toggle_usage = 0xE2; // ALT
-            g_od.sens_x = 0.00060;
-            g_od.sens_y = 0.00030;
-            g_od.phase_ms = -2.0;
-            g_od.aim_cx = 0.68; g_od.aim_cy = 0.50; g_od.aim_rx = 0.18; g_od.aim_ry = 0.22;
-            g_od.wasd_cx = 0.16; g_od.wasd_cy = 0.72; g_od.wasd_r = 0.085;
-            g_od.btn_count = 0;
-            pthread_mutex_unlock(&g_touch_lock);
-            return;
-        }
-        NSDictionary *j = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        if (![j isKindOfClass:[NSDictionary class]]) {
-            pthread_mutex_unlock(&g_touch_lock);
-            return;
-        }
-        g_od.enabled = [j[@"ondevice_enabled"] boolValue] ? 1 : 0;
-        NSString *ori = [j[@"orientation"] isKindOfClass:[NSString class]] ? j[@"orientation"] : @"landscape_left";
-        if ([ori isEqualToString:@"portrait"]) g_od.orientation = 0;
-        else if ([ori isEqualToString:@"landscape_right"]) g_od.orientation = 2;
-        else g_od.orientation = 1;
-
-        NSString *tk = [j[@"toggle_key"] isKindOfClass:[NSString class]] ? j[@"toggle_key"] : @"ALT";
-        uint16_t tu = key_name_to_hid_usage(tk);
-        g_od.toggle_usage = tu ? tu : 0xE2;
-
-        double sx = [j[@"sens_x"] doubleValue];
-        double sy = [j[@"sens_y"] doubleValue];
-        g_od.sens_x = (sx > 1e-6 && sx < 0.05) ? sx : 0.00060;
-        g_od.sens_y = (sy > 1e-6 && sy < 0.05) ? sy : 0.00030;
-        double ph = j[@"vsync_phase_ms"] ? [j[@"vsync_phase_ms"] doubleValue] : -2.0;
-        if (ph < -8.0) ph = -8.0;
-        if (ph > 8.0) ph = 8.0;
-        g_od.phase_ms = ph;
-
-        g_od.aim_cx = j[@"aim_cx"] ? [j[@"aim_cx"] doubleValue] : 0.68;
-        g_od.aim_cy = j[@"aim_cy"] ? [j[@"aim_cy"] doubleValue] : 0.50;
-        g_od.aim_rx = j[@"aim_rx"] ? [j[@"aim_rx"] doubleValue] : 0.18;
-        g_od.aim_ry = j[@"aim_ry"] ? [j[@"aim_ry"] doubleValue] : 0.22;
-
-        NSDictionary *wasd = [j[@"wasd"] isKindOfClass:[NSDictionary class]] ? j[@"wasd"] : nil;
-        g_od.wasd_cx = wasd[@"cx"] ? [wasd[@"cx"] doubleValue] : 0.16;
-        g_od.wasd_cy = wasd[@"cy"] ? [wasd[@"cy"] doubleValue] : 0.72;
-        g_od.wasd_r  = wasd[@"radius"] ? [wasd[@"radius"] doubleValue] : 0.085;
-
-        NSArray *btns = [j[@"buttons"] isKindOfClass:[NSArray class]] ? j[@"buttons"] : @[];
-        int cnt = 0;
-        for (id item in btns) {
-            if (cnt >= MAX_OD_BUTTONS) break;
-            if (![item isKindOfClass:[NSDictionary class]]) continue;
-            uint16_t u = key_name_to_hid_usage(item[@"key"]);
-            if (!u) continue;
-            g_od.btns[cnt].hid_usage = u;
-            g_od.btns[cnt].x = [item[@"x"] doubleValue];
-            g_od.btns[cnt].y = [item[@"y"] doubleValue];
-            g_od.btns[cnt].active_cid = 0;
-            g_od.btns[cnt].pressed = 0;
-            cnt++;
-        }
-        g_od.btn_count = cnt;
-        if (!g_od.enabled && !g_pc_client_connected) {
-            od_release_all_locked();
-        }
-        pthread_mutex_unlock(&g_touch_lock);
-    }
-}
-
-static void handle_ondevice_profile_sync_packet(const uint8_t *buf, size_t len) {
-    if (len < 4 || buf[0] != 0x07) return;
-    uint16_t jlen = 0;
-    memcpy(&jlen, buf + 2, 2);
-    if ((size_t)(4 + jlen) > len || jlen == 0) return;
-    @autoreleasepool {
-        NSData *data = [NSData dataWithBytes:buf + 4 length:jlen];
-        [data writeToFile:@ONDEVICE_CFG_PATH atomically:YES];
-    }
-    load_ondevice_profile();
-}
-
-static void od_update_wasd_locked(void) {
-    double dx = (g_od.d_down ? 1.0 : 0.0) - (g_od.a_down ? 1.0 : 0.0);
-    double dy = (g_od.s_down ? 1.0 : 0.0) - (g_od.w_down ? 1.0 : 0.0);
-    if (dx == 0.0 && dy == 0.0) {
-        if (g_od.wasd_cid && g_contacts[g_od.wasd_cid].active) {
-            double ux = g_contacts[g_od.wasd_cid].x;
-            double uy = g_contacts[g_od.wasd_cid].y;
-            g_contacts[g_od.wasd_cid].active = 0;
-            dispatch_unified_snapshot_locked(0, g_od.wasd_cid, ux, uy);
-        }
-        g_od.wasd_cid = 0;
-        return;
-    }
-    double mag = hypot(dx, dy);
-    if (mag > 0.0) { dx /= mag; dy /= mag; }
-    double gx = g_od.wasd_cx + dx * g_od.wasd_r;
-    double gy = g_od.wasd_cy + dy * g_od.wasd_r;
-    double nx = 0.0, ny = 0.0;
-    map_orientation_pt(gx, gy, g_od.orientation, &nx, &ny);
-    if (!g_od.wasd_cid) {
-        g_od.wasd_cid = alloc_od_cid_locked();
-        if (!g_od.wasd_cid) return;
-        g_contacts[g_od.wasd_cid].active = 1;
-        g_contacts[g_od.wasd_cid].x = nx;
-        g_contacts[g_od.wasd_cid].y = ny;
-        dispatch_unified_snapshot_locked(g_od.wasd_cid, 0, 0.0, 0.0);
-    } else {
-        g_contacts[g_od.wasd_cid].x = nx;
-        g_contacts[g_od.wasd_cid].y = ny;
-        dispatch_unified_snapshot_locked(0, 0, 0.0, 0.0);
-    }
-}
-
-static void od_handle_usage_locked(uint16_t usage, int down) {
-    if (usage == g_od.toggle_usage && down) {
-        g_od.locked = !g_od.locked;
-        od_sync_aim_config_locked(g_od.locked);
-        return;
-    }
-    if (usage == 0x29 && down) { // ESC -> nhả khẩn cấp
-        od_release_all_locked();
-        return;
-    }
-    if (usage == 0x1A) { g_od.w_down = down; od_update_wasd_locked(); return; }
-    if (usage == 0x04) { g_od.a_down = down; od_update_wasd_locked(); return; }
-    if (usage == 0x16) { g_od.s_down = down; od_update_wasd_locked(); return; }
-    if (usage == 0x07) { g_od.d_down = down; od_update_wasd_locked(); return; }
-
-    for (int i = 0; i < g_od.btn_count; i++) {
-        if (g_od.btns[i].hid_usage != usage) continue;
-        if (down && !g_od.btns[i].pressed) {
-            uint8_t cid = alloc_od_cid_locked();
-            if (!cid) return;
-            double nx = 0.0, ny = 0.0;
-            map_orientation_pt(g_od.btns[i].x, g_od.btns[i].y, g_od.orientation, &nx, &ny);
-            g_contacts[cid].active = 1;
-            g_contacts[cid].x = nx;
-            g_contacts[cid].y = ny;
-            g_od.btns[i].active_cid = cid;
-            g_od.btns[i].pressed = 1;
-            dispatch_unified_snapshot_locked(cid, 0, 0.0, 0.0);
-        } else if (!down && g_od.btns[i].pressed) {
-            uint8_t cid = g_od.btns[i].active_cid;
-            g_od.btns[i].pressed = 0;
-            g_od.btns[i].active_cid = 0;
-            if (cid && g_contacts[cid].active) {
-                double ux = g_contacts[cid].x;
-                double uy = g_contacts[cid].y;
-                g_contacts[cid].active = 0;
-                dispatch_unified_snapshot_locked(0, cid, ux, uy);
-            }
-        }
-    }
-}
-
-static void on_physical_hid_event(void *target, void *refcon, void *sender, IOHIDEventRef event) {
-    (void)target; (void)refcon; (void)sender;
-    if (!event || g_pc_client_connected) return;
-    if (g_reload_od_cfg) {
-        g_reload_od_cfg = 0;
-        load_ondevice_profile();
-    }
-    if (!g_od.enabled || !p_EventGetType) return;
-
-    uint32_t etype = p_EventGetType(event);
-    if (etype == 17 && p_EventGetFloat) { // kIOHIDEventTypePointer
-        double dx = p_EventGetFloat(event, (17u << 16) | 0u);
-        double dy = p_EventGetFloat(event, (17u << 16) | 1u);
-        uint32_t bmask = p_EventGetInt ? (uint32_t)p_EventGetInt(event, (17u << 16) | 3u) : 0;
-        pthread_mutex_lock(&g_touch_lock);
-        if (g_od.locked && (dx != 0.0 || dy != 0.0)) {
-            g_aim.pending_dx += (int32_t)llround(dx);
-            g_aim.pending_dy += (int32_t)llround(dy);
-        }
-        static uint32_t prev_bmask = 0;
-        if (bmask != prev_bmask) {
-            int l_now = (bmask & 1u) != 0, l_old = (prev_bmask & 1u) != 0;
-            int r_now = (bmask & 2u) != 0, r_old = (prev_bmask & 2u) != 0;
-            prev_bmask = bmask;
-            if (l_now != l_old && g_od.locked) od_handle_usage_locked(0xFF01, l_now);
-            if (r_now != r_old && g_od.locked) od_handle_usage_locked(0xFF02, r_now);
-        }
-        pthread_mutex_unlock(&g_touch_lock);
-    } else if (etype == 3 && p_EventGetInt) { // kIOHIDEventTypeKeyboard
-        uint32_t page = (uint32_t)p_EventGetInt(event, (3u << 16) | 0u);
-        uint32_t usage = (uint32_t)p_EventGetInt(event, (3u << 16) | 1u);
-        int down = p_EventGetInt(event, (3u << 16) | 2u) != 0;
-        if (page == 0x07 && usage > 0) {
-            pthread_mutex_lock(&g_touch_lock);
-            od_handle_usage_locked((uint16_t)usage, down);
-            pthread_mutex_unlock(&g_touch_lock);
-        }
-    }
-}
-
-static void *ondevice_hid_thread(void *arg) {
-    (void)arg;
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-    void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
-    if (!iokit) return NULL;
-    p_OdCreateClient = (fn_IOHIDEventSystemClientCreate)dlsym(iokit, "IOHIDEventSystemClientCreate");
-    p_SetMatchingMultiple = (fn_IOHIDEventSystemClientSetMatchingMultiple)dlsym(iokit, "IOHIDEventSystemClientSetMatchingMultiple");
-    p_RegisterEventCallback = (fn_IOHIDEventSystemClientRegisterEventCallback)dlsym(iokit, "IOHIDEventSystemClientRegisterEventCallback");
-    p_ScheduleWithRunLoop = (fn_IOHIDEventSystemClientScheduleWithRunLoop)dlsym(iokit, "IOHIDEventSystemClientScheduleWithRunLoop");
-    p_EventGetType = (fn_IOHIDEventGetType)dlsym(iokit, "IOHIDEventGetType");
-    p_EventGetInt = (fn_IOHIDEventGetIntegerValue)dlsym(iokit, "IOHIDEventGetIntegerValue");
-    p_EventGetFloat = (fn_IOHIDEventGetFloatValue)dlsym(iokit, "IOHIDEventGetFloatValue");
-    if (!p_OdCreateClient || !p_SetMatchingMultiple || !p_RegisterEventCallback || !p_ScheduleWithRunLoop) {
-        return NULL;
-    }
-    @autoreleasepool {
-        IOHIDEventSystemClientRef client = p_OdCreateClient(kCFAllocatorDefault);
-        if (!client) return NULL;
-        NSArray *match = @[
-            @{ @"PrimaryUsagePage": @(1), @"PrimaryUsage": @(2) }, // Mouse
-            @{ @"PrimaryUsagePage": @(1), @"PrimaryUsage": @(6) }, // Keyboard
-        ];
-        p_SetMatchingMultiple(client, (__bridge CFArrayRef)match);
-        p_RegisterEventCallback(client, on_physical_hid_event, NULL, NULL);
-        p_ScheduleWithRunLoop(client, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
-        while (g_running) {
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
-            if (g_reload_od_cfg) {
-                g_reload_od_cfg = 0;
-                load_ondevice_profile();
-            }
-        }
-        CFRelease(client);
-    }
-    return NULL;
-}
-
-
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -1398,12 +1018,6 @@ int main(int argc, char **argv) {
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     signal(SIGPIPE, SIG_IGN);
-    signal(SIGHUP, on_sighup);
-    load_ondevice_profile();
-    pthread_t od_tid;
-    if (pthread_create(&od_tid, NULL, ondevice_hid_thread, NULL) == 0) {
-        pthread_detach(od_tid);
-    }
 
     mach_timebase_info(&g_timebase);
     setpriority(PRIO_PROCESS, 0, -20);
@@ -1418,7 +1032,7 @@ int main(int argc, char **argv) {
 
     int srv_tcp = socket(AF_INET, SOCK_STREAM, 0);
     if (srv_tcp < 0) {
-        perror("[duonglinkd v1.0.2] socket TCP");
+        perror("[duonglinkd v1.1.0] socket TCP");
         return 1;
     }
     int yes = 1;
@@ -1431,12 +1045,12 @@ int main(int argc, char **argv) {
     addr.sin_port = htons(DUONGLINK_TCP_PORT);
 
     if (bind(srv_tcp, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        perror("[duonglinkd v1.0.2] bind TCP :19876");
+        perror("[duonglinkd v1.1.0] bind TCP :19876");
         close(srv_tcp);
         return 1;
     }
     if (listen(srv_tcp, 2) != 0) {
-        perror("[duonglinkd v1.0.2] listen TCP");
+        perror("[duonglinkd v1.1.0] listen TCP");
         close(srv_tcp);
         return 1;
     }
@@ -1447,7 +1061,7 @@ int main(int argc, char **argv) {
     pthread_create(&aim_tid, NULL, aim_vsync_thread, NULL);
     pthread_detach(aim_tid);
 
-    printf("[duonglinkd v1.0.2] Sẵn sàng thuần cáp USB (127.0.0.1:%d, VSync +4.0ms, 5-ngón).\n", DUONGLINK_TCP_PORT);
+    printf("[duonglinkd v1.1.0] Sẵn sàng thuần cáp USB (127.0.0.1:%d, VSync +4.0ms, 5-ngón).\n", DUONGLINK_TCP_PORT);
     fflush(stdout);
 
     int cli_tcp = -1;
@@ -1499,7 +1113,7 @@ int main(int argc, char **argv) {
                 setsockopt(cli_tcp, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
                 setsockopt(cli_tcp, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz));
                 setsockopt(cli_tcp, SOL_SOCKET, SO_SNDBUF, &buf_sz, sizeof(buf_sz));
-                printf("[duonglinkd v1.0.2] Đã kết nối Windows qua cáp USB.\n");
+                printf("[duonglinkd v1.1.0] Đã kết nối Windows qua cáp USB.\n");
                 fflush(stdout);
             }
         }
@@ -1509,7 +1123,7 @@ int main(int argc, char **argv) {
             uint16_t cur_len = 0;
             if (recv_tcp_frame(cli_tcp, cur_buf, &cur_len) != 0) {
                 close_client_and_release(&cli_tcp, &tcp_has_next);
-                printf("[duonglinkd v1.0.2] Ngắt cáp USB — đã nhả toàn bộ điểm chạm.\n");
+                printf("[duonglinkd v1.1.0] Ngắt cáp USB — đã nhả toàn bộ điểm chạm.\n");
                 fflush(stdout);
                 continue;
             }
@@ -1518,8 +1132,6 @@ int main(int argc, char **argv) {
                 uint8_t pong[12];
                 build_pong_bytes(cur_buf, pong);
                 (void)send(cli_tcp, pong, sizeof(pong), 0);
-            } else if (cur_len >= 4 && cur_buf[0] == 0x07) {
-                handle_ondevice_profile_sync_packet(cur_buf, cur_len);
             } else if (cur_len >= 4 && cur_buf[0] == 0x06) {
                 handle_ondevice_aim_packet(cur_buf, cur_len);
                 // Xả ngay toàn bộ gói 0x06/0x05 đang chờ sẵn trong buffer TCP (không cần quay lại select)
