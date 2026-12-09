@@ -726,7 +726,6 @@ static void *aim_vsync_thread(void *arg) {
 
     uint64_t next_tick = mach_absolute_time();
     uint64_t move_up_gap_ticks = ns_to_ticks(400000.0);   // 0.4 ms MOVE -> UP
-    uint64_t up_down_gap_ticks = ns_to_ticks(800000.0);   // 0.8 ms UP -> DOWN
     uint64_t down_move_gap_ticks = ns_to_ticks(1500000.0); // 1.5 ms DOWN -> MOVE (khởi tạo)
     while (g_running) {
         double interval_ns = g_aim.vsync_120hz ? 8333333.0 : 16666667.0;
