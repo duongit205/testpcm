@@ -1,8 +1,8 @@
 Package: com.duonglink.daemon
 Name: duonglinkd
-Version: 1.1.7
+Version: 1.1.8
 Architecture: iphoneos-arm64e
-Description: DuongLink v1.1.7 — Daemon thuần cảm ứng PC-USB Mach RT VSync 60Hz/120Hz Straddle-VSync + Predictive Post-Move Recenter cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
+Description: DuongLink v1.1.8 — Daemon thuần cảm ứng PC-USB Mach RT VSync 60Hz/120Hz End-of-Frame Recenter + cách ly hoàn toàn nút di chuyển cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
 Maintainer: DuongLink
 Author: DuongLink
 Section: System
