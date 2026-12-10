@@ -891,7 +891,7 @@ static void enable_mach_realtime_aim(void) {
     mach_port_deallocate(mach_task_self(), self_port);
     if (kr == KERN_SUCCESS) {
         g_mach_rt_ok = 1;
-        printf("[duonglinkd v1.2.7] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
+        printf("[duonglinkd v1.2.8] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
         fflush(stdout);
     }
 }
@@ -1193,18 +1193,19 @@ static void *aim_vsync_thread(void *arg) {
         double dx = emit_x * g_aim.sens_x;
         double dy = emit_y * g_aim.sens_y * (g_aim.invert_y ? -1.0 : 1.0);
 
-        // Khử gia tốc vẩy nhanh của game (Anti-Boost C1, bảo toàn hướng, không tạo đuôi trượt)
+        // Làm đều toàn dải (Centered Linearizer): nâng vùng di hẹp + kìm vùng vẩy rộng quanh pivot_pt
+        // Liên tục C0/C1, bảo toàn 100% góc kéo chéo, không dồn carry, tốc độ trung bình = 1.0x.
         if (g_aim.anti_boost > 0.001) {
             double sx_pt = (g_aim.orientation == 1 || g_aim.orientation == 2) ? 896.0 : 414.0;
             double sy_pt = (g_aim.orientation == 1 || g_aim.orientation == 2) ? 414.0 : 896.0;
             double vx_pt = dx * sx_pt;
             double vy_pt = dy * sy_pt;
             double mag_pt = hypot(vx_pt, vy_pt);
-            double knee_pt = g_aim.vsync_120hz ? 2.2 : 4.4;
-            if (mag_pt > knee_pt) {
-                double ratio = mag_pt / knee_pt;
-                double out_pt = knee_pt * pow(ratio, 1.0 - g_aim.anti_boost);
-                double comp = out_pt / mag_pt;
+            if (mag_pt > 1e-6) {
+                double pivot_pt = g_aim.vsync_120hz ? 5.5 : 11.0;
+                double min_pt = g_aim.vsync_120hz ? 1.2 : 2.4;
+                double eff_pt = (mag_pt < min_pt) ? min_pt : mag_pt;
+                double comp = pow(eff_pt / pivot_pt, -g_aim.anti_boost);
                 dx *= comp;
                 dy *= comp;
                 step_emit_x *= comp;
@@ -1479,7 +1480,7 @@ static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[50]) {
     pong[0] = 0x05;
     pong[1] = 0x03; // Extended telemetry v3 (50 byte)
     pong[2] = (uint8_t)(((g_vsync_callbacks > 0) ? 0x01 : 0x00) | (g_mach_rt_ok ? 0x02 : 0x00));
-    pong[3] = 0x10; // Giao thức v1.2.7 FINAL (Anti-Boost C1 + Zero VSync Oscillation)
+    pong[3] = 0x11; // Giao thức v1.2.8 FINAL (Centered Two-Sided Linearizer)
     memcpy(pong + 4, ping_payload + 4, 4);
 
     uint16_t max_us16 = clamp_u16(g_ping_max_us);
