@@ -449,6 +449,7 @@ static void dispatch_report(const uint8_t *buf, size_t len) {
     if (p_SetSenderID) p_SetSenderID(parent, kDuongLinkSenderID);
 
     int appended = 0;
+    int fire_down = 0;
     int active_btn_budget = include_aim ? 4 : 5;
     int active_btn_used = 0;
     for (uint8_t i = 0; i < count; i++) {
@@ -456,6 +457,7 @@ static void dispatch_report(const uint8_t *buf, size_t len) {
         uint8_t cid = c[0];
         if (on_device_aim && is_aim_cid(cid)) continue;
         uint8_t phase = c[1];
+        if (cid == 3 && phase == 1) fire_down = 1;
         uint8_t tip = c[2];
         uint16_t x_u16 = (uint16_t)c[4] | ((uint16_t)c[5] << 8);
         uint16_t y_u16 = (uint16_t)c[6] | ((uint16_t)c[7] << 8);
@@ -503,8 +505,29 @@ static void dispatch_report(const uint8_t *buf, size_t len) {
         }
     }
 
-    // Giữ nguyên ngón aim hiện có trong snapshot nút combat; toàn bộ delta rê tâm do aim_vsync_thread điều phối đúng nhịp VSync
+    // Atomic Fire + Aim Co-Flush: khi vừa bấm bắn (cid==3 DOWN), đẩy ngay delta rê/kéo tâm vào cùng sự kiện IOHIDEvent
     if (include_aim && aim_cid < MAX_CONTACTS && g_contacts[aim_cid].active) {
+        if (fire_down && (g_aim.pending_dx != 0 || g_aim.pending_dy != 0)) {
+            double fdx = (double)g_aim.pending_dx * g_aim.sens_x;
+            double fdy = (double)g_aim.pending_dy * g_aim.sens_y * (g_aim.invert_y ? -1.0 : 1.0);
+            double nx_aim = g_aim.aim_x + fdx;
+            double ny_aim = g_aim.aim_y + fdy;
+            if (nx_aim >= g_aim.move_min_x + 0.01 && nx_aim <= g_aim.move_max_x - 0.01 &&
+                ny_aim >= g_aim.move_min_y + 0.01 && ny_aim <= g_aim.move_max_y - 0.01 &&
+                fabs(fdx) <= 0.18 && fabs(fdy) <= 0.14) {
+                g_aim.aim_x = nx_aim;
+                g_aim.aim_y = ny_aim;
+                double fnx = 0.0, fny = 0.0;
+                map_orientation_pt(g_aim.aim_x, g_aim.aim_y, g_aim.orientation, &fnx, &fny);
+                g_contacts[aim_cid].x = fnx;
+                g_contacts[aim_cid].y = fny;
+                g_aim.pending_dx = 0;
+                g_aim.pending_dy = 0;
+                g_aim.frac_dx = 0.0;
+                g_aim.frac_dy = 0.0;
+                g_aim.last_move_ticks = t0;
+            }
+        }
         IOHIDEventRef child = p_CreateFinger(
             kCFAllocatorDefault, ts, aim_cid, aim_cid, kEventMaskPosition,
             g_contacts[aim_cid].x, g_contacts[aim_cid].y, 0.0, 1.0, 0.0,
@@ -840,7 +863,7 @@ static void enable_mach_realtime_aim(void) {
     mach_port_deallocate(mach_task_self(), self_port);
     if (kr == KERN_SUCCESS) {
         g_mach_rt_ok = 1;
-        printf("[duonglinkd v1.2.2] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
+        printf("[duonglinkd v1.2.3] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
         fflush(stdout);
     }
 }
@@ -1056,7 +1079,7 @@ static void *aim_vsync_thread(void *arg) {
             g_aim.frac_dy = 0.0;
         }
 
-        int has_frac_tail = (g_aim.smooth_alpha > 0.01 && (fabs(g_aim.frac_dx) >= 0.6 || fabs(g_aim.frac_dy) >= 0.6));
+        int has_frac_tail = (g_aim.smooth_alpha > 0.01 && (fabs(g_aim.frac_dx) >= 1.5 || fabs(g_aim.frac_dy) >= 1.5));
         if (raw_dx == 0 && raw_dy == 0 && !has_frac_tail) {
             g_aim.frac_dx = 0.0;
             g_aim.frac_dy = 0.0;
@@ -1073,9 +1096,9 @@ static void *aim_vsync_thread(void *arg) {
             continue;
         }
 
-        // Mode 4 (Split-Tick Zero-Dead-Frame): chỉ gửi 1 DOWN sạch ở tick này,
-        // giữ nguyên 100% delta cho tick 120Hz kế tiếp gửi MOVE sạch (0 frame chết, 0 gộp DOWN+MOVE).
-        if (!g_aim.active && mode == 4) {
+        // Mode 4 (Split-Tick Zero-Dead-Frame): tách riêng DOWN khi recenter hoặc xoay/vẩy lớn (>= 8 counts);
+        // khi nhích vi chỉnh nhẹ (< 8 counts) sau lúc nghỉ thì gửi DOWN -> MOVE ngay để không trễ nhịp đầu.
+        if (!g_aim.active && mode == 4 && (g_aim.pending_recenter != 0 || abs(fresh_dx) >= 8 || abs(fresh_dy) >= 8)) {
             g_aim.pending_dx += fresh_dx;
             g_aim.pending_dy += fresh_dy;
             g_aim.carry_dx = raw_dx - fresh_dx;
@@ -1116,7 +1139,7 @@ static void *aim_vsync_thread(void *arg) {
         double total_y = (double)raw_dy + g_aim.frac_dy;
         double emit_x = total_x;
         double emit_y = total_y;
-        if (g_aim.smooth_alpha > 0.01) {
+        if (g_aim.smooth_alpha > 0.01 && abs(raw_dx) < 18 && abs(raw_dy) < 18) {
             double keep = 1.0 - g_aim.smooth_alpha;
             emit_x = total_x * keep;
             emit_y = total_y * keep;
@@ -1311,7 +1334,11 @@ static void *aim_vsync_thread(void *arg) {
                          (dx < -1e-6 && target_x <= g_aim.move_min_x + em);
             int near_y = (dy > 1e-6 && target_y >= g_aim.move_max_y - em) ||
                          (dy < -1e-6 && target_y <= g_aim.move_min_y + em);
-            if (near_x || near_y) {
+            int is_subtick1 = 1;
+            if (g_aim.vsync_120hz && mode == 4 && tgt != 0 && tgt > wake_ticks && ticks_to_ms(tgt - wake_ticks) > 9.0) {
+                is_subtick1 = 0;
+            }
+            if ((near_x || near_y) && !(mode == 4 && g_aim.vsync_120hz && !is_subtick1)) {
                 g_aim.tel_aim_recenters++;
                 if (mode == 0 || mode == 2 || mode == 4) {
                     compute_recenter_target_locked(dx, dy, near_x, near_y, &g_aim.recenter_target_x, &g_aim.recenter_target_y);
@@ -1393,7 +1420,7 @@ static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[46]) {
     pong[0] = 0x05;
     pong[1] = 0x02; // Extended telemetry 46 byte
     pong[2] = (uint8_t)(((g_vsync_callbacks > 0) ? 0x01 : 0x00) | (g_mach_rt_ok ? 0x02 : 0x00));
-    pong[3] = 0x0B; // Giao thức v1.2.2 (Idle Pre-Centering + Directional Spawn)
+    pong[3] = 0x0C; // Giao thức v1.2.3 (Velocity-Gated Micro-Smooth + Atomic Fire Co-Flush + Sub-tick1 Aligned Handoff)
     memcpy(pong + 4, ping_payload + 4, 4);
 
     uint16_t max_us16 = clamp_u16(g_ping_max_us);
@@ -1487,14 +1514,14 @@ int main(int argc, char **argv) {
     g_aim.max_step_y = 0.18;
     g_aim.carry_cap = 180;
     g_aim.carry_decay = 0.85;
-    g_aim.edge_margin = 0.020;
+    g_aim.edge_margin = 0.030;
     g_aim.safe_min_x = 0.56;
     g_aim.move_up_gap_ms = 0.4;
     g_aim.up_down_gap_ms = 0.8;
     g_aim.down_move_gap_ms = 1.5;
-    g_aim.idle_edge_margin = 0.08;
-    g_aim.idle_edge_ms = 75.0;
-    g_aim.smooth_alpha = 0.35;
+    g_aim.idle_edge_margin = 0.18;
+    g_aim.idle_edge_ms = 220.0;
+    g_aim.smooth_alpha = 0.08;
 
     if (load_iokit_symbols() != 0) {
         return 1;
@@ -1531,7 +1558,7 @@ int main(int argc, char **argv) {
     pthread_create(&aim_tid, NULL, aim_vsync_thread, NULL);
     pthread_detach(aim_tid);
 
-    printf("[duonglinkd v1.2.2] Sẵn sàng thuần cáp USB (127.0.0.1:%d, Idle Pre-Centering + Directional Spawn).\n", DUONGLINK_TCP_PORT);
+    printf("[duonglinkd v1.2.3] Sẵn sàng thuần cáp USB (127.0.0.1:%d, Velocity-Gated Smooth + Atomic Fire + Sub-tick1).\n", DUONGLINK_TCP_PORT);
     fflush(stdout);
 
     int cli_tcp = -1;
