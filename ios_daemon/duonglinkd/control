@@ -1,8 +1,8 @@
 Package: com.duonglink.daemon
 Name: duonglinkd
-Version: 1.2.0
+Version: 1.2.1
 Architecture: iphoneos-arm64e
-Description: DuongLink v1.2.0 — Universal Runtime Aim Engine + Live Telemetry (0x05/0x02) + Hot Tuning (0x06/0x04) cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
+Description: DuongLink v1.2.1 — Split-Tick 120Hz Zero-Dead-Frame + Smooth Conservation + Live Telemetry cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
 Maintainer: DuongLink
 Author: DuongLink
 Section: System
