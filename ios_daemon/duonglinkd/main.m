@@ -805,11 +805,21 @@ static void *vsync_observer_thread(void *arg) {
     return NULL;
 }
 
-static int has_non_aim_fingers_locked(void) {
-    for (int i = 0; i < MAX_CONTACTS; i++) {
-        if (g_contacts[i].active && !is_aim_cid((uint8_t)i)) return 1;
+static int has_fire_finger_locked(void) {
+    return g_contacts[3].active ? 1 : 0;
+}
+
+static void compute_initial_spawn_locked(int32_t fresh_dx, double *out_x, double *out_y) {
+    double safe_min_x = fmax(g_aim.box_min_x, g_aim.safe_min_x);
+    double safe_max_x = fmax(safe_min_x + 0.05, g_aim.box_max_x);
+    double x = g_aim.anchor_x;
+    if (g_aim.directional_recenter && abs(fresh_dx) >= 8) {
+        x = (fresh_dx > 0) ? (safe_min_x + 0.008) : (safe_max_x - 0.008);
     }
-    return 0;
+    if (x < safe_min_x) x = safe_min_x;
+    if (x > safe_max_x) x = safe_max_x;
+    *out_x = x;
+    *out_y = g_aim.anchor_y;
 }
 
 static void enable_mach_realtime_aim(void) {
@@ -830,7 +840,7 @@ static void enable_mach_realtime_aim(void) {
     mach_port_deallocate(mach_task_self(), self_port);
     if (kr == KERN_SUCCESS) {
         g_mach_rt_ok = 1;
-        printf("[duonglinkd v1.2.1] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
+        printf("[duonglinkd v1.2.2] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
         fflush(stdout);
     }
 }
@@ -1052,10 +1062,10 @@ static void *aim_vsync_thread(void *arg) {
             g_aim.frac_dy = 0.0;
             if (g_aim.active
                 && g_aim.idle_edge_ms > 0.0
-                && !has_non_aim_fingers_locked()
+                && !has_fire_finger_locked()
                 && ticks_to_ms(tick_now - g_aim.last_move_ticks) >= g_aim.idle_edge_ms
-                && (g_aim.aim_x < g_aim.move_min_x + g_aim.idle_edge_margin || g_aim.aim_x > g_aim.move_max_x - g_aim.idle_edge_margin ||
-                    g_aim.aim_y < g_aim.move_min_y + g_aim.idle_edge_margin || g_aim.aim_y > g_aim.move_max_y - g_aim.idle_edge_margin)) {
+                && (fabs(g_aim.aim_x - g_aim.anchor_x) >= g_aim.idle_edge_margin ||
+                    fabs(g_aim.aim_y - g_aim.anchor_y) >= 0.15)) {
                 lift_ondevice_aim_locked();
                 g_aim.pending_recenter = 0;
             }
@@ -1076,8 +1086,7 @@ static void *aim_vsync_thread(void *arg) {
                 g_aim.post_recenter_nudge_ticks = 1;
                 g_aim.pending_recenter = 0;
             } else {
-                g_aim.aim_x = g_aim.anchor_x;
-                g_aim.aim_y = g_aim.anchor_y;
+                compute_initial_spawn_locked(fresh_dx, &g_aim.aim_x, &g_aim.aim_y);
                 g_aim.post_recenter_nudge_ticks = 0;
             }
             uint8_t cid = kAimCidPool[g_aim.cid_idx & 3];
@@ -1164,8 +1173,7 @@ static void *aim_vsync_thread(void *arg) {
                 g_aim.post_recenter_nudge_ticks = 1;
                 g_aim.pending_recenter = 0;
             } else {
-                g_aim.aim_x = g_aim.anchor_x;
-                g_aim.aim_y = g_aim.anchor_y;
+                compute_initial_spawn_locked(fresh_dx, &g_aim.aim_x, &g_aim.aim_y);
                 g_aim.post_recenter_nudge_ticks = 0;
             }
             uint8_t cid = kAimCidPool[g_aim.cid_idx & 3];
@@ -1385,7 +1393,7 @@ static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[46]) {
     pong[0] = 0x05;
     pong[1] = 0x02; // Extended telemetry 46 byte
     pong[2] = (uint8_t)(((g_vsync_callbacks > 0) ? 0x01 : 0x00) | (g_mach_rt_ok ? 0x02 : 0x00));
-    pong[3] = 0x0A; // Giao thức v1.2.1 (Split-Tick + Smooth Conservation)
+    pong[3] = 0x0B; // Giao thức v1.2.2 (Idle Pre-Centering + Directional Spawn)
     memcpy(pong + 4, ping_payload + 4, 4);
 
     uint16_t max_us16 = clamp_u16(g_ping_max_us);
@@ -1484,8 +1492,8 @@ int main(int argc, char **argv) {
     g_aim.move_up_gap_ms = 0.4;
     g_aim.up_down_gap_ms = 0.8;
     g_aim.down_move_gap_ms = 1.5;
-    g_aim.idle_edge_margin = 0.14;
-    g_aim.idle_edge_ms = 250.0;
+    g_aim.idle_edge_margin = 0.08;
+    g_aim.idle_edge_ms = 75.0;
     g_aim.smooth_alpha = 0.35;
 
     if (load_iokit_symbols() != 0) {
@@ -1523,7 +1531,7 @@ int main(int argc, char **argv) {
     pthread_create(&aim_tid, NULL, aim_vsync_thread, NULL);
     pthread_detach(aim_tid);
 
-    printf("[duonglinkd v1.2.1] Sẵn sàng thuần cáp USB (127.0.0.1:%d, Split-Tick 120Hz, Smooth Conservation).\n", DUONGLINK_TCP_PORT);
+    printf("[duonglinkd v1.2.2] Sẵn sàng thuần cáp USB (127.0.0.1:%d, Idle Pre-Centering + Directional Spawn).\n", DUONGLINK_TCP_PORT);
     fflush(stdout);
 
     int cli_tcp = -1;
