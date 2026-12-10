@@ -8,13 +8,13 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
       - name: Cài đặt Theos (roothide)
         run: |
-          brew install ldid dpkg
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ldid dpkg
           git clone --recursive --depth 1 https://github.com/roothide/theos.git "$HOME/theos"
           curl -LO https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz || true
           mkdir -p "$HOME/theos/sdks"
