@@ -148,6 +148,7 @@ typedef struct {
     double idle_edge_margin;
     double idle_edge_ms;
     double smooth_alpha;
+    double anti_boost;
     double frac_dx;
     double frac_dy;
 
@@ -724,6 +725,7 @@ static void handle_ondevice_aim_packet(const uint8_t *buf, size_t len) {
         double v_idle_margin = (double)read_f32_le(buf + 40);
         double v_idle_ms = (double)read_f32_le(buf + 44);
         double v_smooth_alpha = (len >= 52) ? (double)read_f32_le(buf + 48) : g_aim.smooth_alpha;
+        double v_anti_boost = (len >= 56) ? (double)read_f32_le(buf + 52) : g_aim.anti_boost;
 
         if (v_max_step_x <= 0.0) v_max_step_x = 0.0;
         else {
@@ -755,6 +757,8 @@ static void handle_ondevice_aim_packet(const uint8_t *buf, size_t len) {
         if (v_idle_ms > 2000.0) v_idle_ms = 2000.0;
         if (v_smooth_alpha < 0.0) v_smooth_alpha = 0.0;
         if (v_smooth_alpha > 0.75) v_smooth_alpha = 0.75;
+        if (v_anti_boost < 0.0) v_anti_boost = 0.0;
+        if (v_anti_boost > 0.65) v_anti_boost = 0.65;
 
         g_aim.handoff_mode = mode;
         g_aim.flags2 = flags2;
@@ -770,6 +774,7 @@ static void handle_ondevice_aim_packet(const uint8_t *buf, size_t len) {
         g_aim.idle_edge_margin = v_idle_margin;
         g_aim.idle_edge_ms = v_idle_ms;
         g_aim.smooth_alpha = v_smooth_alpha;
+        g_aim.anti_boost = v_anti_boost;
     }
 
     pthread_mutex_unlock(&g_touch_lock);
@@ -886,7 +891,7 @@ static void enable_mach_realtime_aim(void) {
     mach_port_deallocate(mach_task_self(), self_port);
     if (kr == KERN_SUCCESS) {
         g_mach_rt_ok = 1;
-        printf("[duonglinkd v1.2.6] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
+        printf("[duonglinkd v1.2.7] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
         fflush(stdout);
     }
 }
@@ -1188,6 +1193,25 @@ static void *aim_vsync_thread(void *arg) {
         double dx = emit_x * g_aim.sens_x;
         double dy = emit_y * g_aim.sens_y * (g_aim.invert_y ? -1.0 : 1.0);
 
+        // Khử gia tốc vẩy nhanh của game (Anti-Boost C1, bảo toàn hướng, không tạo đuôi trượt)
+        if (g_aim.anti_boost > 0.001) {
+            double sx_pt = (g_aim.orientation == 1 || g_aim.orientation == 2) ? 896.0 : 414.0;
+            double sy_pt = (g_aim.orientation == 1 || g_aim.orientation == 2) ? 414.0 : 896.0;
+            double vx_pt = dx * sx_pt;
+            double vy_pt = dy * sy_pt;
+            double mag_pt = hypot(vx_pt, vy_pt);
+            double knee_pt = g_aim.vsync_120hz ? 2.2 : 4.4;
+            if (mag_pt > knee_pt) {
+                double ratio = mag_pt / knee_pt;
+                double out_pt = knee_pt * pow(ratio, 1.0 - g_aim.anti_boost);
+                double comp = out_pt / mag_pt;
+                dx *= comp;
+                dy *= comp;
+                step_emit_x *= comp;
+                step_emit_y *= comp;
+            }
+        }
+
         // Bảo toàn góc vẩy & tách giới hạn bước ngang/dọc từ cấu hình nóng
         double max_sx = g_aim.max_step_x;
         double max_sy = g_aim.max_step_y;
@@ -1200,10 +1224,10 @@ static void *aim_vsync_thread(void *arg) {
         }
         if (scale < 1.0) {
             g_aim.tel_step_clips++;
-            double used_x = emit_x * scale;
-            double used_y = emit_y * scale;
-            int32_t rem_dx = (int32_t)llround((emit_x - used_x) * decay);
-            int32_t rem_dy = (int32_t)llround((emit_y - used_y) * decay);
+            double used_x = step_emit_x * scale;
+            double used_y = step_emit_y * scale;
+            int32_t rem_dx = (int32_t)llround((step_emit_x - used_x) * decay);
+            int32_t rem_dy = (int32_t)llround((step_emit_y - used_y) * decay);
             int32_t next_cdx = g_aim.carry_dx + rem_dx;
             int32_t next_cdy = g_aim.carry_dy + rem_dy;
             if (next_cdx > cap) next_cdx = cap; else if (next_cdx < -cap) next_cdx = -cap;
@@ -1455,7 +1479,7 @@ static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[50]) {
     pong[0] = 0x05;
     pong[1] = 0x03; // Extended telemetry v3 (50 byte)
     pong[2] = (uint8_t)(((g_vsync_callbacks > 0) ? 0x01 : 0x00) | (g_mach_rt_ok ? 0x02 : 0x00));
-    pong[3] = 0x0F; // Giao thức v1.2.6 FINAL (Directional Y Spawn + Idle Y Pre-Center + X/Y Recenter Counters)
+    pong[3] = 0x10; // Giao thức v1.2.7 FINAL (Anti-Boost C1 + Zero VSync Oscillation)
     memcpy(pong + 4, ping_payload + 4, 4);
 
     uint16_t max_us16 = clamp_u16(g_ping_max_us);
@@ -1562,6 +1586,7 @@ int main(int argc, char **argv) {
     g_aim.idle_edge_margin = 0.18;
     g_aim.idle_edge_ms = 220.0;
     g_aim.smooth_alpha = 0.0;
+    g_aim.anti_boost = 0.25;
 
     if (load_iokit_symbols() != 0) {
         return 1;

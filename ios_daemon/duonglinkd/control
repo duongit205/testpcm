@@ -1,8 +1,8 @@
 Package: com.duonglink.daemon
 Name: duonglinkd
-Version: 1.2.6
+Version: 1.2.7
 Architecture: iphoneos-arm64e
-Description: DuongLink v1.2.6 FINAL — Directional Y Spawn + Idle Y Pre-Center + X/Y Recenter Telemetry (120Hz) cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
+Description: DuongLink v1.2.7 FINAL — Anti-Boost C1 + Directional Y Spawn + Zero VSync Oscillation (120Hz) cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
 Maintainer: DuongLink
 Author: DuongLink
 Section: System
