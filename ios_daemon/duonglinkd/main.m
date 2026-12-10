@@ -170,6 +170,7 @@ typedef struct {
     uint32_t tel_sum_abs_dx;
     uint32_t tel_sum_abs_dy;
     uint64_t last_wake_ticks;
+    int skip_next_jitter;
 } OnDeviceAimState;
 
 static OnDeviceAimState g_aim;
@@ -668,6 +669,9 @@ static void handle_ondevice_aim_packet(const uint8_t *buf, size_t len) {
             g_aim.move_min_y = mmin_y;
             g_aim.move_max_y = mmax_y;
             g_aim.recenter_nudge = nudge;
+            if (fabs(g_aim.vsync_phase_ms - phase_ms) > 0.05) {
+                g_aim.skip_next_jitter = 1;
+            }
             g_aim.vsync_phase_ms = phase_ms;
         }
     } else if (sub == 0x02 && len >= 12) {
@@ -863,7 +867,7 @@ static void enable_mach_realtime_aim(void) {
     mach_port_deallocate(mach_task_self(), self_port);
     if (kr == KERN_SUCCESS) {
         g_mach_rt_ok = 1;
-        printf("[duonglinkd v1.2.4] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
+        printf("[duonglinkd v1.2.5] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
         fflush(stdout);
     }
 }
@@ -1032,11 +1036,15 @@ static void *aim_vsync_thread(void *arg) {
             g_aim.tel_late_ticks++;
         }
         if (g_aim.last_wake_ticks != 0 && wake_ticks > g_aim.last_wake_ticks) {
-            double wake_dt_ms = ticks_to_ms(wake_ticks - g_aim.last_wake_ticks);
-            if (wake_dt_ms < 50.0) {
-                double jitter_us = fabs(wake_dt_ms - ideal_ms) * 1000.0;
-                uint32_t j_us = (jitter_us > 65535.0) ? 65535u : (uint32_t)jitter_us;
-                if (j_us > g_aim.tel_vsync_jitter_us) g_aim.tel_vsync_jitter_us = j_us;
+            if (g_aim.skip_next_jitter) {
+                g_aim.skip_next_jitter = 0;
+            } else {
+                double wake_dt_ms = ticks_to_ms(wake_ticks - g_aim.last_wake_ticks);
+                if (wake_dt_ms < 50.0) {
+                    double jitter_us = fabs(wake_dt_ms - ideal_ms) * 1000.0;
+                    uint32_t j_us = (jitter_us > 65535.0) ? 65535u : (uint32_t)jitter_us;
+                    if (j_us > g_aim.tel_vsync_jitter_us) g_aim.tel_vsync_jitter_us = j_us;
+                }
             }
         }
         g_aim.last_wake_ticks = wake_ticks;
@@ -1303,8 +1311,10 @@ static void *aim_vsync_thread(void *arg) {
                 double dy_pt = dy;
                 double mag_pt = hypot(dx_pt, dy_pt);
                 if (mag_pt > 1e-9) {
-                    nudge_x = (dx_pt / mag_pt) * g_aim.recenter_nudge;
-                    nudge_y = (dy_pt / mag_pt) * (g_aim.recenter_nudge * aspect);
+                    double speed_scale = (fabs(dx) < 0.015) ? 0.5 : ((fabs(dx) >= 0.025) ? 1.15 : 1.0);
+                    double eff_nudge = g_aim.recenter_nudge * speed_scale;
+                    nudge_x = (dx_pt / mag_pt) * eff_nudge;
+                    nudge_y = (dy_pt / mag_pt) * (eff_nudge * aspect);
                 }
             }
         }
@@ -1420,7 +1430,7 @@ static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[46]) {
     pong[0] = 0x05;
     pong[1] = 0x02; // Extended telemetry 46 byte
     pong[2] = (uint8_t)(((g_vsync_callbacks > 0) ? 0x01 : 0x00) | (g_mach_rt_ok ? 0x02 : 0x00));
-    pong[3] = 0x0D; // Giao thức v1.2.4 MAXIMUM (Mode 5 Prime-Handover)
+    pong[3] = 0x0E; // Giao thức v1.2.5 FINAL (Speed-Scaled Nudge + 1.0ms Prime-Handover)
     memcpy(pong + 4, ping_payload + 4, 4);
 
     uint16_t max_us16 = clamp_u16(g_ping_max_us);
@@ -1518,7 +1528,7 @@ int main(int argc, char **argv) {
     g_aim.safe_min_x = 0.56;
     g_aim.move_up_gap_ms = 0.4;
     g_aim.up_down_gap_ms = 0.8;
-    g_aim.down_move_gap_ms = 1.5;
+    g_aim.down_move_gap_ms = 1.0;
     g_aim.idle_edge_margin = 0.18;
     g_aim.idle_edge_ms = 220.0;
     g_aim.smooth_alpha = 0.08;
@@ -1558,7 +1568,7 @@ int main(int argc, char **argv) {
     pthread_create(&aim_tid, NULL, aim_vsync_thread, NULL);
     pthread_detach(aim_tid);
 
-    printf("[duonglinkd v1.2.4] Sẵn sàng thuần cáp USB (127.0.0.1:%d, Mode 5 Prime-Handover 120Hz).\n", DUONGLINK_TCP_PORT);
+    printf("[duonglinkd v1.2.5] Sẵn sàng thuần cáp USB (127.0.0.1:%d, Speed-Scaled Nudge + 1.0ms Prime-Handover).\n", DUONGLINK_TCP_PORT);
     fflush(stdout);
 
     int cli_tcp = -1;
