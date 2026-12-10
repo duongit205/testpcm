@@ -1,8 +1,8 @@
 Package: com.duonglink.daemon
 Name: duonglinkd
-Version: 1.2.3
+Version: 1.2.4
 Architecture: iphoneos-arm64e
-Description: DuongLink v1.2.3 — Velocity-Gated Micro-Smooth + Atomic Fire Co-Flush + Sub-tick1 Aligned Handoff cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
+Description: DuongLink v1.2.4 MAXIMUM — 120Hz Prime-Handover (Mode 5) + Velocity-Gated Smooth + Atomic Fire Co-Flush cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
 Maintainer: DuongLink
 Author: DuongLink
 Section: System

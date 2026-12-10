@@ -704,7 +704,7 @@ static void handle_ondevice_aim_packet(const uint8_t *buf, size_t len) {
     } else if (sub == 0x04 && len >= 48) {
         // Gói cấu hình nóng tham số runtime (<4B11f> hoặc <4B12f>) — không reset phiên hay nhấc ngón
         uint8_t mode = buf[2];
-        if (mode > 4) mode = 4;
+        if (mode > 5) mode = 5;
         uint8_t flags2 = buf[3];
         double v_max_step_x = (double)read_f32_le(buf + 4);
         double v_max_step_y = (double)read_f32_le(buf + 8);
@@ -863,7 +863,7 @@ static void enable_mach_realtime_aim(void) {
     mach_port_deallocate(mach_task_self(), self_port);
     if (kr == KERN_SUCCESS) {
         g_mach_rt_ok = 1;
-        printf("[duonglinkd v1.2.3] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
+        printf("[duonglinkd v1.2.4] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
         fflush(stdout);
     }
 }
@@ -1279,7 +1279,7 @@ static void *aim_vsync_thread(void *arg) {
             if (c_mag > g_aim.tel_carry_peak) g_aim.tel_carry_peak = c_mag;
 
             g_aim.tel_aim_recenters++;
-            if (mode == 0 || mode == 2 || mode == 4) {
+            if (mode == 0 || mode == 2 || mode == 4 || mode == 5) {
                 compute_recenter_target_locked(dx, dy, hit_x, hit_y, &g_aim.recenter_target_x, &g_aim.recenter_target_y);
                 g_aim.pending_recenter = 1;
                 lift_ondevice_aim_locked();
@@ -1335,12 +1335,12 @@ static void *aim_vsync_thread(void *arg) {
             int near_y = (dy > 1e-6 && target_y >= g_aim.move_max_y - em) ||
                          (dy < -1e-6 && target_y <= g_aim.move_min_y + em);
             int is_subtick1 = 1;
-            if (g_aim.vsync_120hz && mode == 4 && tgt != 0 && tgt > wake_ticks && ticks_to_ms(tgt - wake_ticks) > 9.0) {
+            if (g_aim.vsync_120hz && (mode == 4 || mode == 5) && tgt != 0 && tgt > wake_ticks && ticks_to_ms(tgt - wake_ticks) > 9.0) {
                 is_subtick1 = 0;
             }
-            if ((near_x || near_y) && !(mode == 4 && g_aim.vsync_120hz && !is_subtick1)) {
+            if ((near_x || near_y) && !((mode == 4 || mode == 5) && g_aim.vsync_120hz && !is_subtick1)) {
                 g_aim.tel_aim_recenters++;
-                if (mode == 0 || mode == 2 || mode == 4) {
+                if (mode == 0 || mode == 2 || mode == 4 || mode == 5) {
                     compute_recenter_target_locked(dx, dy, near_x, near_y, &g_aim.recenter_target_x, &g_aim.recenter_target_y);
                     g_aim.pending_recenter = 1;
                     if (move_up_gap_ticks > 0) {
@@ -1420,7 +1420,7 @@ static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[46]) {
     pong[0] = 0x05;
     pong[1] = 0x02; // Extended telemetry 46 byte
     pong[2] = (uint8_t)(((g_vsync_callbacks > 0) ? 0x01 : 0x00) | (g_mach_rt_ok ? 0x02 : 0x00));
-    pong[3] = 0x0C; // Giao thức v1.2.3 (Velocity-Gated Micro-Smooth + Atomic Fire Co-Flush + Sub-tick1 Aligned Handoff)
+    pong[3] = 0x0D; // Giao thức v1.2.4 MAXIMUM (Mode 5 Prime-Handover)
     memcpy(pong + 4, ping_payload + 4, 4);
 
     uint16_t max_us16 = clamp_u16(g_ping_max_us);
@@ -1508,7 +1508,7 @@ int main(int argc, char **argv) {
     memset(g_contacts, 0, sizeof(g_contacts));
     memset(&g_aim, 0, sizeof(g_aim));
     g_aim.vsync_phase_ms = -5.0;
-    g_aim.handoff_mode = 4; // Split-Tick 120Hz Zero-Dead-Frame
+    g_aim.handoff_mode = 5; // 120Hz Prime-Handover
     g_aim.flags2 = 0x03;    // adaptive_carry + aspect_nudge
     g_aim.max_step_x = 0.28;
     g_aim.max_step_y = 0.18;
@@ -1558,7 +1558,7 @@ int main(int argc, char **argv) {
     pthread_create(&aim_tid, NULL, aim_vsync_thread, NULL);
     pthread_detach(aim_tid);
 
-    printf("[duonglinkd v1.2.3] Sẵn sàng thuần cáp USB (127.0.0.1:%d, Velocity-Gated Smooth + Atomic Fire + Sub-tick1).\n", DUONGLINK_TCP_PORT);
+    printf("[duonglinkd v1.2.4] Sẵn sàng thuần cáp USB (127.0.0.1:%d, Mode 5 Prime-Handover 120Hz).\n", DUONGLINK_TCP_PORT);
     fflush(stdout);
 
     int cli_tcp = -1;
