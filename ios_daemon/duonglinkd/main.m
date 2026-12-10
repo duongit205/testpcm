@@ -156,9 +156,11 @@ typedef struct {
     double recenter_target_x;
     double recenter_target_y;
 
-    // Bộ đếm telemetry thật gửi về gói 0x05/0x02
+    // Bộ đếm telemetry thật gửi về gói 0x05/0x03
     uint32_t tel_aim_moves;
     uint32_t tel_aim_recenters;
+    uint32_t tel_recenters_x;
+    uint32_t tel_recenters_y;
     uint32_t tel_edge_overshoots;
     uint32_t tel_step_clips;
     uint32_t tel_carry_peak;
@@ -836,7 +838,7 @@ static int has_fire_finger_locked(void) {
     return g_contacts[3].active ? 1 : 0;
 }
 
-static void compute_initial_spawn_locked(int32_t fresh_dx, double *out_x, double *out_y) {
+static void compute_initial_spawn_locked(int32_t fresh_dx, int32_t fresh_dy, double *out_x, double *out_y) {
     double safe_min_x = fmax(g_aim.box_min_x, g_aim.safe_min_x);
     double safe_max_x = fmax(safe_min_x + 0.05, g_aim.box_max_x);
     double x = g_aim.anchor_x;
@@ -845,8 +847,25 @@ static void compute_initial_spawn_locked(int32_t fresh_dx, double *out_x, double
     }
     if (x < safe_min_x) x = safe_min_x;
     if (x > safe_max_x) x = safe_max_x;
+
+    double y = g_aim.anchor_y;
+    if (g_aim.directional_recenter && abs(fresh_dy) >= 6) {
+        int32_t eff_dy = g_aim.invert_y ? -fresh_dy : fresh_dy;
+        double y_lo = g_aim.box_min_y + 0.04;
+        double y_hi = g_aim.box_max_y - 0.04;
+        if (y_hi > y_lo + 0.05) {
+            if (eff_dy < 0) {
+                y = fmin(y_hi, 0.78);
+            } else {
+                y = fmax(y_lo, 0.14);
+            }
+        }
+    }
+    if (y < g_aim.box_min_y) y = g_aim.box_min_y;
+    if (y > g_aim.box_max_y) y = g_aim.box_max_y;
+
     *out_x = x;
-    *out_y = g_aim.anchor_y;
+    *out_y = y;
 }
 
 static void enable_mach_realtime_aim(void) {
@@ -867,7 +886,7 @@ static void enable_mach_realtime_aim(void) {
     mach_port_deallocate(mach_task_self(), self_port);
     if (kr == KERN_SUCCESS) {
         g_mach_rt_ok = 1;
-        printf("[duonglinkd v1.2.5] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
+        printf("[duonglinkd v1.2.6] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
         fflush(stdout);
     }
 }
@@ -1096,7 +1115,9 @@ static void *aim_vsync_thread(void *arg) {
                 && !has_fire_finger_locked()
                 && ticks_to_ms(tick_now - g_aim.last_move_ticks) >= g_aim.idle_edge_ms
                 && (fabs(g_aim.aim_x - g_aim.anchor_x) >= g_aim.idle_edge_margin ||
-                    fabs(g_aim.aim_y - g_aim.anchor_y) >= 0.15)) {
+                    fabs(g_aim.aim_y - g_aim.anchor_y) >= 0.15 ||
+                    g_aim.aim_y <= g_aim.move_min_y + 0.20 ||
+                    g_aim.aim_y >= g_aim.move_max_y - 0.20)) {
                 lift_ondevice_aim_locked();
                 g_aim.pending_recenter = 0;
             }
@@ -1117,7 +1138,7 @@ static void *aim_vsync_thread(void *arg) {
                 g_aim.post_recenter_nudge_ticks = 1;
                 g_aim.pending_recenter = 0;
             } else {
-                compute_initial_spawn_locked(fresh_dx, &g_aim.aim_x, &g_aim.aim_y);
+                compute_initial_spawn_locked(fresh_dx, fresh_dy, &g_aim.aim_x, &g_aim.aim_y);
                 g_aim.post_recenter_nudge_ticks = 0;
             }
             uint8_t cid = kAimCidPool[g_aim.cid_idx & 3];
@@ -1204,7 +1225,7 @@ static void *aim_vsync_thread(void *arg) {
                 g_aim.post_recenter_nudge_ticks = 1;
                 g_aim.pending_recenter = 0;
             } else {
-                compute_initial_spawn_locked(fresh_dx, &g_aim.aim_x, &g_aim.aim_y);
+                compute_initial_spawn_locked(fresh_dx, fresh_dy, &g_aim.aim_x, &g_aim.aim_y);
                 g_aim.post_recenter_nudge_ticks = 0;
             }
             uint8_t cid = kAimCidPool[g_aim.cid_idx & 3];
@@ -1287,6 +1308,8 @@ static void *aim_vsync_thread(void *arg) {
             if (c_mag > g_aim.tel_carry_peak) g_aim.tel_carry_peak = c_mag;
 
             g_aim.tel_aim_recenters++;
+            if (hit_x) g_aim.tel_recenters_x++;
+            if (hit_y) g_aim.tel_recenters_y++;
             if (mode == 0 || mode == 2 || mode == 4 || mode == 5) {
                 compute_recenter_target_locked(dx, dy, hit_x, hit_y, &g_aim.recenter_target_x, &g_aim.recenter_target_y);
                 g_aim.pending_recenter = 1;
@@ -1350,6 +1373,8 @@ static void *aim_vsync_thread(void *arg) {
             }
             if ((near_x || near_y) && !((mode == 4 || mode == 5) && g_aim.vsync_120hz && !is_subtick1)) {
                 g_aim.tel_aim_recenters++;
+                if (near_x) g_aim.tel_recenters_x++;
+                if (near_y) g_aim.tel_recenters_y++;
                 if (mode == 0 || mode == 2 || mode == 4 || mode == 5) {
                     compute_recenter_target_locked(dx, dy, near_x, near_y, &g_aim.recenter_target_x, &g_aim.recenter_target_y);
                     g_aim.pending_recenter = 1;
@@ -1426,11 +1451,11 @@ static inline uint16_t clamp_u16(uint32_t v) {
     return (v > 65535u) ? 65535u : (uint16_t)v;
 }
 
-static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[46]) {
+static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[50]) {
     pong[0] = 0x05;
-    pong[1] = 0x02; // Extended telemetry 46 byte
+    pong[1] = 0x03; // Extended telemetry v3 (50 byte)
     pong[2] = (uint8_t)(((g_vsync_callbacks > 0) ? 0x01 : 0x00) | (g_mach_rt_ok ? 0x02 : 0x00));
-    pong[3] = 0x0E; // Giao thức v1.2.5 FINAL (Speed-Scaled Nudge + 1.0ms Prime-Handover)
+    pong[3] = 0x0F; // Giao thức v1.2.6 FINAL (Directional Y Spawn + Idle Y Pre-Center + X/Y Recenter Counters)
     memcpy(pong + 4, ping_payload + 4, 4);
 
     uint16_t max_us16 = clamp_u16(g_ping_max_us);
@@ -1438,12 +1463,11 @@ static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[46]) {
     g_ping_max_us = 0;
     g_ping_coalesced = 0;
 
-    write_u16_le(pong + 8, max_us16);
-    write_u16_le(pong + 10, coal16);
-
     pthread_mutex_lock(&g_touch_lock);
     uint16_t t_moves = clamp_u16(g_aim.tel_aim_moves);
     uint16_t t_rec = clamp_u16(g_aim.tel_aim_recenters);
+    uint16_t t_rec_x = clamp_u16(g_aim.tel_recenters_x);
+    uint16_t t_rec_y = clamp_u16(g_aim.tel_recenters_y);
     uint16_t t_over = clamp_u16(g_aim.tel_edge_overshoots);
     uint16_t t_clip = clamp_u16(g_aim.tel_step_clips);
     uint16_t t_cpeak = clamp_u16(g_aim.tel_carry_peak);
@@ -1461,6 +1485,8 @@ static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[46]) {
 
     g_aim.tel_aim_moves = 0;
     g_aim.tel_aim_recenters = 0;
+    g_aim.tel_recenters_x = 0;
+    g_aim.tel_recenters_y = 0;
     g_aim.tel_edge_overshoots = 0;
     g_aim.tel_step_clips = 0;
     g_aim.tel_carry_peak = 0;
@@ -1473,6 +1499,8 @@ static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[46]) {
     g_aim.tel_sum_abs_dy = 0;
     pthread_mutex_unlock(&g_touch_lock);
 
+    write_u16_le(pong + 8, max_us16);
+    write_u16_le(pong + 10, coal16);
     write_u16_le(pong + 12, t_moves);
     write_u16_le(pong + 14, t_rec);
     write_u16_le(pong + 16, t_over);
@@ -1489,6 +1517,8 @@ static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[46]) {
     pong[37] = t_hz;
     write_u32_le(pong + 38, t_sdx);
     write_u32_le(pong + 42, t_sdy);
+    write_u16_le(pong + 46, t_rec_x);
+    write_u16_le(pong + 48, t_rec_y);
 }
 
 static void close_client_and_release(int *cli_tcp, int *tcp_has_next) {
@@ -1531,7 +1561,7 @@ int main(int argc, char **argv) {
     g_aim.down_move_gap_ms = 1.0;
     g_aim.idle_edge_margin = 0.18;
     g_aim.idle_edge_ms = 220.0;
-    g_aim.smooth_alpha = 0.08;
+    g_aim.smooth_alpha = 0.0;
 
     if (load_iokit_symbols() != 0) {
         return 1;
@@ -1580,7 +1610,7 @@ int main(int argc, char **argv) {
         if (cli_tcp >= 0 && tcp_has_next) {
             tcp_has_next = 0;
             if (tcp_next_len >= 8 && tcp_next_buf[0] == 0x05) {
-                uint8_t pong[46];
+                uint8_t pong[50];
                 build_pong_bytes(tcp_next_buf, pong);
                 (void)send(cli_tcp, pong, sizeof(pong), 0);
             } else if (tcp_next_len >= 4 && tcp_next_buf[0] == 0x06) {
@@ -1636,7 +1666,7 @@ int main(int argc, char **argv) {
             }
 
             if (cur_len >= 8 && cur_buf[0] == 0x05) {
-                uint8_t pong[46];
+                uint8_t pong[50];
                 build_pong_bytes(cur_buf, pong);
                 (void)send(cli_tcp, pong, sizeof(pong), 0);
             } else if (cur_len >= 4 && cur_buf[0] == 0x06) {
@@ -1650,7 +1680,7 @@ int main(int argc, char **argv) {
                         break;
                     }
                     if (peek_len >= 8 && peek_buf[0] == 0x05) {
-                        uint8_t pong[46];
+                        uint8_t pong[50];
                         build_pong_bytes(peek_buf, pong);
                         (void)send(cli_tcp, pong, sizeof(pong), 0);
                     } else if (peek_len >= 4 && peek_buf[0] == 0x06) {
@@ -1672,7 +1702,7 @@ int main(int argc, char **argv) {
                         break;
                     }
                     if (peek_len >= 8 && peek_buf[0] == 0x05) {
-                        uint8_t pong[46];
+                        uint8_t pong[50];
                         build_pong_bytes(peek_buf, pong);
                         (void)send(cli_tcp, pong, sizeof(pong), 0);
                     } else if (peek_len >= 4 && peek_buf[0] == 0x06) {
