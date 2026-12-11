@@ -1,8 +1,8 @@
 Package: com.duonglink.daemon
 Name: duonglinkd
-Version: 1.2.9
+Version: 1.2.10
 Architecture: iphoneos-arm64e
-Description: DuongLink v1.2.9 FINAL — Nháy chuột kiểu BlueStacks (0x06/0x05 + Auto-Reset Fire UP + 90ms Pre-Center) cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
+Description: DuongLink v1.2.10 — Thuần 1:1 đồng đều (khử nhấc ngón giữa combat + Smooth EMA Anti-Boost + 400Hz USB) cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
 Maintainer: DuongLink
 Author: DuongLink
 Section: System
