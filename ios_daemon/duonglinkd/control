@@ -1,8 +1,8 @@
 Package: com.duonglink.daemon
 Name: duonglinkd
-Version: 1.2.8
+Version: 1.2.9
 Architecture: iphoneos-arm64e
-Description: DuongLink v1.2.8 FINAL — Centered Linearizer (nâng vùng hẹp + kìm vẩy rộng đồng đều toàn dải 120Hz) cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
+Description: DuongLink v1.2.9 FINAL — Nháy chuột kiểu BlueStacks (0x06/0x05 + Auto-Reset Fire UP + 90ms Pre-Center) cho iPhone 11 iOS 16.1.1 (Dopamine roothide)
 Maintainer: DuongLink
 Author: DuongLink
 Section: System

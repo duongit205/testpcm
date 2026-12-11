@@ -454,6 +454,8 @@ static void dispatch_report(const uint8_t *buf, size_t len) {
 
     int appended = 0;
     int fire_down = 0;
+    int fire_up = 0;
+    int action_down = 0;
     int active_btn_budget = include_aim ? 4 : 5;
     int active_btn_used = 0;
     for (uint8_t i = 0; i < count; i++) {
@@ -462,6 +464,8 @@ static void dispatch_report(const uint8_t *buf, size_t len) {
         if (on_device_aim && is_aim_cid(cid)) continue;
         uint8_t phase = c[1];
         if (cid == 3 && phase == 1) fire_down = 1;
+        if (cid == 3 && (phase == 3 || phase == 4)) fire_up = 1;
+        if (cid >= 4 && phase == 1) action_down = 1;
         uint8_t tip = c[2];
         uint16_t x_u16 = (uint16_t)c[4] | ((uint16_t)c[5] << 8);
         uint16_t y_u16 = (uint16_t)c[6] | ((uint16_t)c[7] << 8);
@@ -509,41 +513,80 @@ static void dispatch_report(const uint8_t *buf, size_t len) {
         }
     }
 
-    // Atomic Fire + Aim Co-Flush: khi vừa bấm bắn (cid==3 DOWN), đẩy ngay delta rê/kéo tâm vào cùng sự kiện IOHIDEvent
+    // Atomic Fire + Aim Co-Flush hoặc Auto-Reset khi nhả bắn / bấm phím thao tác ở mép
     if (include_aim && aim_cid < MAX_CONTACTS && g_contacts[aim_cid].active) {
-        if (fire_down && (g_aim.pending_dx != 0 || g_aim.pending_dy != 0)) {
-            double fdx = (double)g_aim.pending_dx * g_aim.sens_x;
-            double fdy = (double)g_aim.pending_dy * g_aim.sens_y * (g_aim.invert_y ? -1.0 : 1.0);
-            double nx_aim = g_aim.aim_x + fdx;
-            double ny_aim = g_aim.aim_y + fdy;
-            if (nx_aim >= g_aim.move_min_x + 0.01 && nx_aim <= g_aim.move_max_x - 0.01 &&
-                ny_aim >= g_aim.move_min_y + 0.01 && ny_aim <= g_aim.move_max_y - 0.01 &&
-                fabs(fdx) <= 0.18 && fabs(fdy) <= 0.14) {
-                g_aim.aim_x = nx_aim;
-                g_aim.aim_y = ny_aim;
-                double fnx = 0.0, fny = 0.0;
-                map_orientation_pt(g_aim.aim_x, g_aim.aim_y, g_aim.orientation, &fnx, &fny);
-                g_contacts[aim_cid].x = fnx;
-                g_contacts[aim_cid].y = fny;
-                g_aim.pending_dx = 0;
-                g_aim.pending_dy = 0;
-                g_aim.frac_dx = 0.0;
-                g_aim.frac_dy = 0.0;
-                g_aim.last_move_ticks = t0;
+        int off_center_fire = (
+            g_aim.aim_y <= g_aim.move_min_y + 0.34 ||
+            g_aim.aim_y >= g_aim.move_max_y - 0.34 ||
+            fabs(g_aim.aim_x - g_aim.anchor_x) >= 0.14
+        );
+        int near_edge_action = (
+            g_aim.aim_y <= g_aim.move_min_y + 0.26 ||
+            g_aim.aim_y >= g_aim.move_max_y - 0.26 ||
+            g_aim.aim_x >= g_aim.move_max_x - 0.14 ||
+            g_aim.aim_x <= g_aim.move_min_x + 0.20
+        );
+        if (!fire_down && ((fire_up && off_center_fire) || (action_down && !g_contacts[3].active && near_edge_action))) {
+            IOHIDEventRef up_child = p_CreateFinger(
+                kCFAllocatorDefault, ts, aim_cid, aim_cid,
+                (kEventMaskRange | kEventMaskTouch | kEventMaskPosition),
+                g_contacts[aim_cid].x, g_contacts[aim_cid].y, 0.0, 0.0, 0.0,
+                false, false, 0);
+            if (up_child) {
+                if (p_SetFloatValue) {
+                    p_SetFloatValue(up_child, kFieldMajorRadius, 0.0);
+                    p_SetFloatValue(up_child, kFieldMinorRadius, 0.0);
+                }
+                p_AppendEvent(parent, up_child, 0);
+                CFRelease(up_child);
+                appended++;
             }
-        }
-        IOHIDEventRef child = p_CreateFinger(
-            kCFAllocatorDefault, ts, aim_cid, aim_cid, kEventMaskPosition,
-            g_contacts[aim_cid].x, g_contacts[aim_cid].y, 0.0, 1.0, 0.0,
-            true, true, 0);
-        if (child) {
-            if (p_SetFloatValue) {
-                p_SetFloatValue(child, kFieldMajorRadius, 5.0);
-                p_SetFloatValue(child, kFieldMinorRadius, 5.0);
+            g_contacts[aim_cid].active = 0;
+            g_aim.active = 0;
+            g_aim.cid_idx = (uint8_t)((g_aim.cid_idx + 1) & 3);
+            g_aim.pending_recenter = 0;
+            g_aim.carry_dx = 0;
+            g_aim.carry_dy = 0;
+            g_aim.frac_dx = 0.0;
+            g_aim.frac_dy = 0.0;
+            g_aim.aim_x = g_aim.anchor_x;
+            g_aim.aim_y = g_aim.anchor_y;
+            g_aim.post_recenter_nudge_ticks = 0;
+        } else {
+            if (fire_down && (g_aim.pending_dx != 0 || g_aim.pending_dy != 0)) {
+                double fdx = (double)g_aim.pending_dx * g_aim.sens_x;
+                double fdy = (double)g_aim.pending_dy * g_aim.sens_y * (g_aim.invert_y ? -1.0 : 1.0);
+                double nx_aim = g_aim.aim_x + fdx;
+                double ny_aim = g_aim.aim_y + fdy;
+                if (nx_aim >= g_aim.move_min_x + 0.01 && nx_aim <= g_aim.move_max_x - 0.01 &&
+                    ny_aim >= g_aim.move_min_y + 0.01 && ny_aim <= g_aim.move_max_y - 0.01 &&
+                    fabs(fdx) <= 0.18 && fabs(fdy) <= 0.14) {
+                    g_aim.aim_x = nx_aim;
+                    g_aim.aim_y = ny_aim;
+                    double fnx = 0.0, fny = 0.0;
+                    map_orientation_pt(g_aim.aim_x, g_aim.aim_y, g_aim.orientation, &fnx, &fny);
+                    g_contacts[aim_cid].x = fnx;
+                    g_contacts[aim_cid].y = fny;
+                    g_aim.pending_dx = 0;
+                    g_aim.pending_dy = 0;
+                    g_aim.frac_dx = 0.0;
+                    g_aim.frac_dy = 0.0;
+                    g_aim.last_move_ticks = t0;
+                }
             }
-            p_AppendEvent(parent, child, 0);
-            CFRelease(child);
-            appended++;
+            IOHIDEventRef child = p_CreateFinger(
+                kCFAllocatorDefault, ts, aim_cid, aim_cid, kEventMaskPosition,
+                g_contacts[aim_cid].x, g_contacts[aim_cid].y, 0.0, 1.0, 0.0,
+                true, true, 0);
+            if (child) {
+                if (p_SetFloatValue) {
+                    p_SetFloatValue(child, kFieldMajorRadius, 5.0);
+                    p_SetFloatValue(child, kFieldMinorRadius, 5.0);
+                }
+                p_AppendEvent(parent, child, 0);
+                CFRelease(child);
+                appended++;
+            }
         }
     }
 
@@ -708,6 +751,22 @@ static void handle_ondevice_aim_packet(const uint8_t *buf, size_t len) {
         g_aim.pending_recenter = 0;
         g_aim.frac_dx = 0.0;
         g_aim.frac_dy = 0.0;
+    } else if (sub == 0x05) {
+        // Nháy chuột tức thì kiểu BlueStacks: nhấc ngón aim ngay, xóa tồn/carry/frac & tái căn tâm,
+        // GIỮ NGUYÊN phiên aim enabled, last_cum_dx/dy, WASD và các nút combat đang giữ.
+        if (g_aim.active) {
+            lift_ondevice_aim_locked();
+        }
+        g_aim.pending_dx = 0;
+        g_aim.pending_dy = 0;
+        g_aim.carry_dx = 0;
+        g_aim.carry_dy = 0;
+        g_aim.frac_dx = 0.0;
+        g_aim.frac_dy = 0.0;
+        g_aim.pending_recenter = 0;
+        g_aim.aim_x = g_aim.anchor_x;
+        g_aim.aim_y = g_aim.anchor_y;
+        g_aim.post_recenter_nudge_ticks = 0;
     } else if (sub == 0x04 && len >= 48) {
         // Gói cấu hình nóng tham số runtime (<4B11f> hoặc <4B12f>) — không reset phiên hay nhấc ngón
         uint8_t mode = buf[2];
@@ -891,7 +950,7 @@ static void enable_mach_realtime_aim(void) {
     mach_port_deallocate(mach_task_self(), self_port);
     if (kr == KERN_SUCCESS) {
         g_mach_rt_ok = 1;
-        printf("[duonglinkd v1.2.8] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
+        printf("[duonglinkd v1.2.9] Đã kích hoạt Mach Real-Time (120Hz THREAD_TIME_CONSTRAINT_POLICY) cho luồng aim.\n");
         fflush(stdout);
     }
 }
@@ -1480,7 +1539,7 @@ static void build_pong_bytes(const uint8_t *ping_payload, uint8_t pong[50]) {
     pong[0] = 0x05;
     pong[1] = 0x03; // Extended telemetry v3 (50 byte)
     pong[2] = (uint8_t)(((g_vsync_callbacks > 0) ? 0x01 : 0x00) | (g_mach_rt_ok ? 0x02 : 0x00));
-    pong[3] = 0x11; // Giao thức v1.2.8 FINAL (Centered Two-Sided Linearizer)
+    pong[3] = 0x12; // Giao thức v1.2.9 FINAL (BlueStacks Flick Reset 0x06/0x05 + Auto-Reset Fire UP)
     memcpy(pong + 4, ping_payload + 4, 4);
 
     uint16_t max_us16 = clamp_u16(g_ping_max_us);
@@ -1585,7 +1644,7 @@ int main(int argc, char **argv) {
     g_aim.up_down_gap_ms = 0.8;
     g_aim.down_move_gap_ms = 1.0;
     g_aim.idle_edge_margin = 0.18;
-    g_aim.idle_edge_ms = 220.0;
+    g_aim.idle_edge_ms = 90.0;
     g_aim.smooth_alpha = 0.0;
     g_aim.anti_boost = 0.25;
 
